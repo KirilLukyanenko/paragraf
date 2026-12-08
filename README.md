@@ -266,6 +266,65 @@ period, amount or entitlement. Six of them give the law as it read before an ame
 dismissal (21 days since 2017) and 7 days to correct the employment certificate (14 since 2019). The chat sounds as
 sure about those as about the rest.
 
+### Tax law: five acts, against a plain chat
+
+The same engine reads the acts a sole trader lives by: the PIT act, the lump-sum tax act (ryczałt), the VAT act, the
+social insurance act (ZUS) and the health care benefits act (składka zdrowotna). They come as unified texts from the
+Sejm, read on 8 December 2026 with their amendments applied ([data/tax/SOURCE.md](data/tax/SOURCE.md)). Keys name the
+act (`pit:30c`, `vat:113`); the answer cites act, article, ustęp and words, and code checks them. PIT art. 21, with
+119,000 characters, is too long to send whole: the model gets the parts that were found.
+
+[69 questions](evals/tax.jsonl) in Polish, English, Russian and Ukrainian. 59 have expected articles: lookups, several
+articles, calculations, false premises. 10 have none: figures the acts don't hold, other acts, off-topic questions. A
+unit test checks every expected unit and quote against the parsed acts. Both runs used Sonnet 5.5 at medium effort.
+Opus 5.5 was the judge, and [every flag was then read against the acts](evals/runs/tax/baseline-sonnet-5-5-medium-review.md).
+
+| | paragraf ([run](evals/runs/tax/agent-sonnet-5-5-medium.md), [review](evals/runs/tax/agent-sonnet-5-5-medium-review.md)) | Plain chat ([run](evals/runs/tax/baseline-sonnet-5-5-medium.md)) |
+|---|---|---|
+| Expected points made, 59 questions with articles | **87.4%** | 83.0% |
+| Answers with every expected point | **47** | 41 |
+| Answers with a material error, all 69 (hand review) | **6** | 27 |
+| Expected article cited | **88.4%**, quotes verified (99.4% of citations) | 22.9%, named and not checked |
+| Says the acts don't hold it (10 questions without articles) | **100%** of points | 31% |
+| Cost per question (API-equivalent; run on the subscription) | $0.135 | $0.113 |
+
+The plain chat knows the common answers. It goes wrong on the details a sole trader acts on, and says them just as
+surely:
+- the ryczałt return "by the end of February" (art. 21 ust. 2: 15 February to 30 April);
+- a 200,000 zł VAT exemption limit (art. 113 ust. 1: 240,000 zł);
+- quarterly ryczałt "up to 25,000 euro" (art. 21 ust. 1b: 200,000 euro);
+- the flat tax blocked by last year's job for the same employer. Only the tax year counts for the flat tax (art. 9a
+  ust. 3); last year counts only for ryczałt;
+- no loss carry-forward on ryczałt (art. 9 ust. 5 PIT allows it).
+
+66 of its 69 answers add law from outside: other acts, 2026 figures, form names. Most of the figures are right, and
+none can be checked against a source.
+
+paragraf's six errors come from two causes:
+- **The article was not retrieved** (t056, t055). Art. 146ef raises the VAT rate in art. 41 from 22% to 23%. The
+  question named art. 41, retrieval missed 146ef, and the answer said 22%. In t055, PIT art. 21 is too long to read
+  whole, and the part with pkt 148 (the relief for the young) was not among those found.
+- **The model misread a retrieved article** (t022, t030, t036, t045).
+
+Seven more answers miss a point and say so: "the sources don't settle this". These are the cases where the article
+was not found. A wrong answer from a missing article is now the main risk. The next step is the retrieval of
+transitional provisions and of points inside long articles.
+
+### Runs on the subscription
+
+Evals can run every model call through Claude Code (`--host claude-code`): one `claude -p` per call, with no tools, no
+MCP servers, no settings and no saved session. The prompt goes on stdin, the schema in `--json-schema`, and the API
+keys are removed from its environment. The tax runs above used it: rewrite, answer and judge on the owner's
+subscription, with embeddings from OpenAI ($0.03 for the five acts). Cost columns are the API price of the reported
+tokens. The API server never uses this path. A service that answers others through a subscription sign-in would
+relay it, and Anthropic's terms keep that sign-in for ordinary use of Claude Code.
+
+```powershell
+paragraf ingest --corpus tax
+paragraf eval --corpus tax --host claude-code --set tax --model claude-sonnet-5-5 --no-tools --judge claude-opus-5-5 [--baseline]
+paragraf show pit:30c vat:113#1 --corpus tax
+```
+
 ### What went wrong and what changed because of it
 
 | Found by | Problem | Change |
