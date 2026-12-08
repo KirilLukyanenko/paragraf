@@ -190,4 +190,19 @@ public sealed class CalculationTests
         var amounts = AmountCheck.Check("Normalne wynagrodzenie 1 120,00 zł, dodatek 400 zł, razem 1 600 zł.", [1120m, 400m, 320m, 1840m]);
         Assert.Equal([true, true, false], amounts.Select(a => a.Verified));
     }
+
+    [Fact]
+    public void A_worked_step_verifies_its_result_and_a_jump_does_not()
+    {
+        var question = AmountCheck.NumbersIn("Dochód 150 000 zł na skali. Ile podatku?").ToList();
+        var known = question.Concat([120_000m, 10_800m, 3600m, 12m, 32m]);
+        var stepByStep = AmountCheck.CheckWorked(
+            "Nadwyżka: 150 000 zł − 120 000 zł = 30 000 zł; 32 % × 30 000 zł = 9 600 zł; podatek 10 800 zł + 9 600 zł = 20 400 zł.", known, question);
+        Assert.All(stepByStep, a => Assert.True(a.Verified, a.Text));
+        var resultFirst = AmountCheck.CheckWorked("Podatek: 20 400 zł. Bo 10 800 zł + 9 600 zł, a 9 600 zł to 32 % × 30 000 zł.", known, question);
+        Assert.True(resultFirst[0].Verified);
+        // Art. 27 ust. 1 gives "1", but "20 400 × 1" is no step.
+        var jump = AmountCheck.CheckWorked("Podatek wyniesie 20 400 zł (art. 27 ust. 1).", known, question);
+        Assert.False(Assert.Single(jump).Verified);
+    }
 }

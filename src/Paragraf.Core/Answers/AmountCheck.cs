@@ -26,6 +26,46 @@ public static partial class AmountCheck
             .ToList();
     }
 
+    /// <summary>
+    /// For answers worked out step by step, with no calculation tools (the tax acts): an amount is verified when it is
+    /// known (from the question or the sources), or when one step gives it from two numbers of the question or of the
+    /// answer (the result may come first, its steps after it): a + b, a − b, a × b, a ÷ b or b % of a ("19 % × 200 000 zł = 38 000 zł"). A whole-złoty amount
+    /// may round the step's result.
+    /// </summary>
+    public static IReadOnlyList<CheckedAmount> CheckWorked(string answer, IEnumerable<decimal> known, IEnumerable<decimal> question)
+    {
+        var knownList = known.ToList();
+        var operands = question.Concat(NumbersIn(answer)).Distinct().ToList();
+        return AmountPattern().Matches(answer)
+            .Select(m => (Match: m, Value: Parse(m.Groups["n"].Value)))
+            .Where(x => x.Value is not null)
+            .Select(x =>
+            {
+                var value = x.Value!.Value;
+                var verified = knownList.Any(k => Math.Abs(k - value) < 0.005m)
+                    || OneStep(value, operands);
+                return new CheckedAmount(x.Match.Value.Trim(), value, verified);
+            })
+            .ToList();
+    }
+
+    private static bool OneStep(decimal value, IReadOnlyList<decimal> operands)
+    {
+        bool Near(decimal r) => Math.Abs(r - value) < 0.005m || (value == decimal.Truncate(value) && Math.Abs(r - value) < 0.5m);
+        // The amount itself is not a step towards it, nor are "+ 0", "× 1" or "× 100 %".
+        var usable = operands.Where(o => Math.Abs(o - value) >= 0.005m && o != 0).ToList();
+        foreach (var a in usable)
+        {
+            foreach (var b in usable)
+            {
+                if (Near(a + b) || Near(a - b)) return true;
+                if (b != 1 && (Near(a * b) || Near(a / b))) return true;
+                if (b != 100 && Near(a * b / 100m)) return true;
+            }
+        }
+        return false;
+    }
+
     public static IReadOnlyList<(string Text, decimal Value)> Find(string text) =>
         AmountPattern().Matches(text)
             .Select(m => (m.Value.Trim(), Parse(m.Groups["n"].Value)))

@@ -130,10 +130,10 @@ switch (command)
         };
         Console.WriteLine($"{questions.Count} questions: {EvalRunner.Describe(evalOptions)}");
         var (summary, results) = await services.GetRequiredService<EvalRunner>().RunAsync(questions, evalOptions, Console.WriteLine, cts.Token);
-        await EvalRunner.WriteAsync(Path.Combine(repo, "evals", "runs"), summary, results);
+        await EvalRunner.WriteAsync(multiAct ? Path.Combine(repo, "evals", "runs", "tax") : Path.Combine(repo, "evals", "runs"), summary, results);
         Console.WriteLine();
         Console.WriteLine(EvalRunner.Markdown(summary, results).Split("## Misses")[0]);
-        Console.WriteLine($"written to evals/runs/{summary.Name}.json and .md");
+        Console.WriteLine($"written to evals/runs/{(multiAct ? "tax/" : "")}{summary.Name}.json and .md");
 
         // Quality gates for CI: a run below a threshold fails the build.
         var failures = new List<string>();

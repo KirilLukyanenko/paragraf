@@ -39,7 +39,7 @@ public sealed class ClaudeCodeChatClient(string workingDirectory, TimeSpan? time
         if (options?.ModelId is { } model) args.AddRange(["--model", model]);
         if (options?.Reasoning?.Effort is { } effort) args.AddRange(["--effort", Effort(effort)]);
         if (system.Length > 0) args.AddRange(["--system-prompt", system]);
-        if (options?.ResponseFormat is ChatResponseFormatJson { Schema: { } schema }) args.AddRange(["--json-schema", schema.GetRawText()]);
+        if (options?.ResponseFormat is ChatResponseFormatJson { Schema: { } schema }) args.AddRange(["--json-schema", SchemaText(schema)]);
         foreach (var arg in args) psi.ArgumentList.Add(arg);
         // The subscription pays only when Claude Code has no API key to fall back to.
         psi.Environment.Remove("ANTHROPIC_API_KEY");
@@ -64,6 +64,14 @@ public sealed class ClaudeCodeChatClient(string workingDirectory, TimeSpan? time
             if (cancellationToken.IsCancellationRequested) throw;
             throw new TimeoutException($"claude -p took longer than {_timeout.TotalMinutes:0} min");
         }
+    }
+
+    /// <summary>The schema without its "$schema" key: Claude Code's validator does not load the 2020-12 meta-schema.</summary>
+    internal static string SchemaText(JsonElement schema)
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(schema.GetRawText())!;
+        if (node is System.Text.Json.Nodes.JsonObject obj) obj.Remove("$schema");
+        return node.ToJsonString();
     }
 
     /// <summary>One user message as it is; a longer conversation (the answerer's language retry) as a transcript.</summary>
