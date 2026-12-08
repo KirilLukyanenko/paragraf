@@ -141,6 +141,10 @@ public sealed class Answerer(IChatClient chat, LawLibrary library)
           missing and where such rules usually live, without stating them. Citations may be empty.
           status "out_of_scope": not about tax or social insurance. One sentence, no citations.
         - If the question rests on a false premise (a wrong number, rate or limit), correct it from the sources.
+        - A transitional provision (przepisy przejściowe) that sets a rate or an amount for a period replaces the
+          one in the general article for that period. A period "od dnia X do końca roku, w którym …" starts on X and
+          lasts until the condition after "w którym" is met: unless the sources say it has been met, the provision
+          applies on the date given, and its rate is the one in force. Of two such provisions, the later period wins.
         - Answer in the language of the question. Be concise: the answer to the question first, then the conditions
           and exceptions that matter. Work out numbers the user asks for step by step in the answer when the
           sources give the rule: one operation per step, with its result, like "19 % × 200 000 zł = 38 000 zł". A

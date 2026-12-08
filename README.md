@@ -307,8 +307,38 @@ paragraf's six errors come from two causes:
 - **The model misread a retrieved article** (t022, t030, t036, t045).
 
 Seven more answers miss a point and say so: "the sources don't settle this". These are the cases where the article
-was not found. A wrong answer from a missing article is now the main risk. The next step is the retrieval of
-transitional provisions and of points inside long articles.
+was not found. A wrong answer from a missing article was the main risk, so retrieval changed next.
+
+#### Retrieval for the tax acts
+
+A new eval metric checks whether each evidence quote is in the text the model reads, not only whether its article was
+retrieved: for a long article, only some parts go in. Both runs below read the same rewritten queries
+(`--rewrite-cache`), so they differ only in retrieval.
+
+| Run | Expected articles retrieved | All retrieved | Evidence quotes in the prompt |
+|---|---|---|---|
+| [Before](evals/runs/tax/retrieval-before.md) | 88.4% | 81.4% | 86.2% |
+| [After](evals/runs/tax/retrieval-final.md) | 98.9% | 98.3% | 98.9% |
+| [After, a second set of rewrites](evals/runs/tax/retrieval-final-2.md) | 96.3% | 93.2% | 96.6% |
+
+What changed:
+- **Long articles.** An article of up to 20,000 characters goes whole: ryczałt art. 12 (the rates, 16,700) now does,
+  and the 12% for software services is in it. A longer one (PIT art. 21, 118,000) goes as its chunks that best match
+  the question, ranked over that article alone. A long ustęp is cut between its points, never inside one, in runs of
+  up to 1,500 characters: pkt 148 arrives whole, with its letters and its closing words.
+- **Questions in parts.** "The base and the rate", "the relief and the tax it reduces": the rewriter lists the
+  separate rules an answer needs, each is searched on its own, and the best article of each keeps a place.
+- **Rates set elsewhere.** A provision for a closed period ("W roku 2023", "od dnia … do dnia 31 grudnia 2018 r.")
+  stops applying after it. A provision that sets another article's rate ("stawka podatku, o której mowa w art. 41
+  ust. 1, wynosi 23 %") joins that article: VAT art. 146ef comes with art. 41.
+
+On the same rewrites, adding the parts alone moved retrieval from 94.9% to 98.0%; the rewrites themselves vary by a
+few points between runs. The Labour Code set is unchanged at 96.2%.
+
+[Nine questions](evals/runs/tax/agent-retrieval-fix-9.md) that retrieval had hurt, answered again: five now make
+every point (t037, t038, t046, t050, t055). t056 then got art. 146ef and still called the 23% "conditional"; the answer
+rules now say how such a period reads ("od dnia X do końca roku, w którym …" lasts until the condition is met), and on
+a rerun it answered "23%, not 22%". A full rerun of the 69 questions is still to do.
 
 ### Runs on the subscription
 
