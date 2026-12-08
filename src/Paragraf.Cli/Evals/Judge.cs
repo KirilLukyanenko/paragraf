@@ -50,7 +50,10 @@ public sealed class Judge(IChatClient chat, string model, LawLibrary? library = 
         """;
 
     public Task<(Verdict? Verdict, UsageDetails? Usage)> GradeAsync(EvalQuestion q, Answer answer, CancellationToken ct) =>
-        GradeAsync(q, answer.Status.ToString(), answer.Text, answer.Retrieval.Articles.Select(a => Source(a.QualifiedKey, a.Render(answer.AsOf))), ct);
+        GradeAsync(q, answer.Status.ToString(), answer.Text, answer.Retrieval.Articles.Select(a => Source(a.QualifiedKey, a.Render(answer.AsOf)))
+            .Concat(answer.Retrieval.ReferencedPoints.Count > 0
+                ? ["[Points the articles above refer to]\n" + string.Join('\n', answer.Retrieval.ReferencedPoints)]
+                : []), ct);
 
     /// <summary>An article as the judge reads it: in a library of several acts, under the act's title.</summary>
     public string Source(string key, string text) =>

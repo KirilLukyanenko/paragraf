@@ -212,3 +212,22 @@ public class ValueSetterTests(ITestOutputHelper output)
             "1) stawka podatku, o której mowa w art. 41 ust. 1 i 13, art. 109 ust. 2, wynosi 23 %; " +
             "2) podatnik, o którym mowa w art. 15, składa deklarację.").Select(n => n.ToString()));
 }
+
+public class PointReferenceTests
+{
+    [Fact]
+    public void Finds_points_with_and_and_skips_other_acts()
+    {
+        var found = PointReferences.Find("ubezpieczonych, o których mowa w art. 6 ust. 1 pkt 5 i 5a, oraz art. 13 pkt 8 ustawy z dnia 1 lipca");
+        Assert.Equal(["art. 6 ust. 1 pkt 5", "art. 6 ust. 1 pkt 5a"], found.Select(r => r.Display));
+    }
+
+    [Fact]
+    public void Resolves_who_art_18_ust_8_of_the_social_insurance_act_covers()
+    {
+        var sus = TaxCorpus.Act("sus");
+        var text = PointReferences.Resolve(sus, new PointReferences.Reference("6", "1", "5"), TaxActs.AsOf);
+        Assert.StartsWith("osobami prowadzącymi pozarolniczą działalność", text);
+        Assert.Null(PointReferences.Resolve(sus, new PointReferences.Reference("6", "1", "999"), TaxActs.AsOf));
+    }
+}

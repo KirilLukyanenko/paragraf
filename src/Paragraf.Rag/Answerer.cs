@@ -36,6 +36,10 @@ public sealed record ModelCitation(
 
 [Description("The answer to the user's question, grounded in the given articles of the Polish tax and social insurance acts.")]
 public sealed record TaxModelAnswer(
+    // First in the JSON, so it is written before the answer: an answer that opened with "Tak, co do zasady" and
+    // concluded the opposite four paragraphs later was written opening first.
+    [property: JsonPropertyName("analysis"), Description("Short analysis in English, written before the answer: one line per rule the answer needs (the provision, the words that decide it, and whether they cover the user's case), then the conclusion in one line.")]
+    string Analysis,
     [property: JsonPropertyName("status")] AnswerStatus Status,
     [property: JsonPropertyName("answer"), Description("The answer in the language of the question, plain text with short paragraphs or a list. Mention articles inline with the act, like (art. 30c ust. 1 ustawy o PIT).")]
     string Answer,
@@ -145,6 +149,24 @@ public sealed class Answerer(IChatClient chat, LawLibrary library)
           one in the general article for that period. A period "od dnia X do końca roku, w którym …" starts on X and
           lasts until the condition after "w którym" is met: unless the sources say it has been met, the provision
           applies on the date given, and its rate is the one in force. Of two such provisions, the later period wins.
+        - Work the answer out in "analysis" before writing it. The answer's first sentence states the conclusion of the
+          analysis. If a provision's words do not cover the user's case, the answer says so first: do not open with
+          "yes" and qualify it later.
+        - A provision often names whom it covers only by reference: "ubezpieczonych, o których mowa w art. 6 ust. 1
+          pkt 5". <referenced_points> gives the words of such points ("act: art. … pkt …: words"). Decide whom a
+          provision covers from those words, never by guessing what a number means. Cite the provision itself,
+          not the referenced point.
+        - Keep the acts' terms apart. Przychód is revenue (выручка, виручка) and dochód is income (доход, дохід):
+          revenue minus costs. A limit or base the act sets on przychód is on revenue; never write income for it.
+        - A list under "Nie uważa się za koszty uzyskania przychodów" names what is not a cost: a share there, like
+          "25 % poniesionych wydatków", is the part excluded, and the rest is the cost. The same holds for other
+          lists: read each item with the words that open the list.
+        - State a consequence as wide as the provision makes it. "Traci w roku podatkowym prawo do opodatkowania"
+          means that form of taxation is lost for the year, for all the income it covered, not only for the
+          revenue that triggered the loss. Do not narrow or widen a rule beyond its words.
+        - Answer the question asked. Add a rule beyond it only when it changes what the user should do, and check
+          it against its words as carefully as the main answer; a wrong side remark misleads as much as a wrong
+          answer.
         - Answer in the language of the question. Be concise: the answer to the question first, then the conditions
           and exceptions that matter. Work out numbers the user asks for step by step in the answer when the
           sources give the rule: one operation per step, with its result, like "19 % × 200 000 zł = 38 000 zł". A
@@ -281,6 +303,12 @@ public sealed class Answerer(IChatClient chat, LawLibrary library)
             sb.AppendLine($"<article act=\"{code}\" act_title=\"{act?.Title}\" number=\"{item.Article.Key}\" location=\"{string.Join(" › ", item.Article.Headings)}\">");
             sb.AppendLine(item.Render(asOf));
             sb.AppendLine("</article>");
+        }
+        if (retrieval.ReferencedPoints.Count > 0)
+        {
+            sb.AppendLine("<referenced_points>");
+            foreach (var point in retrieval.ReferencedPoints) sb.AppendLine(point);
+            sb.AppendLine("</referenced_points>");
         }
         sb.AppendLine("</sources>");
         sb.AppendLine();

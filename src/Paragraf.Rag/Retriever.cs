@@ -44,7 +44,14 @@ public sealed record Retrieval(
     IReadOnlyList<RankFusion.Ranked> RankedChunks,
     RewrittenQuery? Rewrite,
     TimeSpan Elapsed,
-    UsageDetails? RewriteUsage);
+    UsageDetails? RewriteUsage)
+{
+    /// <summary>
+    /// Points of articles not in <see cref="Articles"/> that those articles refer to by number, as
+    /// "sus: art. 6 ust. 1 pkt 5: osobami prowadzącymi pozarolniczą działalność …": they say who a reference covers.
+    /// </summary>
+    public IReadOnlyList<string> ReferencedPoints { get; init; } = [];
+}
 
 /// <summary>
 /// Hybrid retrieval: nearest chunks by embedding, chunks by lexical terms, and articles the question
@@ -152,7 +159,37 @@ public sealed class Retriever(
             : [];
         var articles = top.Select(c => new RetrievedArticle(c.Article, c.Matched, c.Score, c.Key,
             longKeys.Contains(c.Key) ? Fragments(c.Article, c.Key, c.Matched, within, string.Join('\n', parts.Prepend(searchText)), date, settings) : null)).ToList();
-        return new Retrieval(articles, fused, rewrite, watch.Elapsed, rewriteUsage);
+        return new Retrieval(articles, fused, rewrite, watch.Elapsed, rewriteUsage)
+        {
+            ReferencedPoints = library.IsMultiAct ? FindReferencedPoints(articles, date) : [],
+        };
+    }
+
+    /// <summary>How many referenced points go into the prompt at most.</summary>
+    public const int MaxReferencedPoints = 12;
+
+    /// <summary>
+    /// The points the given articles refer to by number in articles that are not given whole, in the order they are
+    /// referred to. An article given only in parts may be missing the point, so its points count as not given.
+    /// </summary>
+    private IReadOnlyList<string> FindReferencedPoints(IReadOnlyList<RetrievedArticle> articles, DateOnly date)
+    {
+        var whole = articles.Where(a => a.Text is null).Select(a => a.QualifiedKey).ToHashSet();
+        var points = new List<string>();
+        foreach (var item in articles)
+        {
+            var (code, _) = Act.Split(item.QualifiedKey);
+            if (library.ActByCode(code) is not { } act) continue;
+            foreach (var reference in PointReferences.Find(item.Render(date)))
+            {
+                if (whole.Contains(Act.Qualify(code, reference.Article))) continue;
+                if (PointReferences.Resolve(act, reference, date) is not { } text) continue;
+                var line = $"{code}: {reference.Display}: {text}";
+                if (!points.Contains(line)) points.Add(line);
+                if (points.Count == MaxReferencedPoints) return points;
+            }
+        }
+        return points;
     }
 
     private async Task<(float[]? Query, IReadOnlyList<ChunkStore.Hit> Hits)> EmbedAndSearch(string act, string text, DateOnly date, int limit, CancellationToken ct)
