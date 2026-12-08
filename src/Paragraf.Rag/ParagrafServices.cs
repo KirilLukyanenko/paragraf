@@ -48,8 +48,12 @@ public static class ParagrafServices
         var settings = configuration.GetSection("Paragraf").Get<ParagrafSettings>() ?? new ParagrafSettings();
         services.AddSingleton(settings);
 
-        services.AddSingleton(_ => LawLibrary.KodeksPracy(configuration["Paragraf:DataDirectory"]
-            ?? LawLibrary.FindDataDirectory(AppContext.BaseDirectory, Environment.CurrentDirectory)));
+        // Paragraf:Corpus picks the law: the Labour Code (default) or the tax acts ("tax").
+        services.AddSingleton(_ =>
+        {
+            var data = configuration["Paragraf:DataDirectory"] ?? LawLibrary.FindDataDirectory(AppContext.BaseDirectory, Environment.CurrentDirectory);
+            return configuration["Paragraf:Corpus"] == "tax" ? LawLibrary.Tax(data) : LawLibrary.KodeksPracy(data);
+        });
 
         services.AddSingleton(_ => ChunkStore.CreateDataSource(configuration.GetConnectionString("Paragraf")
             ?? throw new InvalidOperationException("ConnectionStrings:Paragraf is not set.")));
@@ -79,7 +83,7 @@ public static class ParagrafServices
                 .Build(sp);
         });
 
-        services.AddSingleton(sp => new QueryRewriter(sp.GetRequiredService<IChatClient>(), settings.RewriteModel));
+        services.AddSingleton(sp => new QueryRewriter(sp.GetRequiredService<IChatClient>(), settings.RewriteModel, sp.GetRequiredService<LawLibrary>().Domain));
         services.AddSingleton<Retriever>();
         services.AddSingleton<Answerer>();
         // comp-ledger over MCP, when configured: CompLedger:Endpoint (its /mcp URL) and CompLedger:TenantId.

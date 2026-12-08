@@ -2,7 +2,7 @@ using Microsoft.Extensions.AI;
 
 namespace Paragraf.Rag;
 
-/// <summary>Embeds every chunk of the act and replaces it in the store.</summary>
+/// <summary>Embeds every chunk of the library's acts and replaces them in the store, under the corpus id.</summary>
 public sealed class Ingestion(LawLibrary library, ChunkStore store, IEmbeddingGenerator<string, Embedding<float>> embeddings, ParagrafSettings settings)
 {
     public sealed record Result(int Chunks, long Tokens, decimal CostUsd);
@@ -20,7 +20,7 @@ public sealed class Ingestion(LawLibrary library, ChunkStore store, IEmbeddingGe
             rows.AddRange(batch.Zip(generated, (c, e) => (c, e.Vector.ToArray())));
             progress?.Invoke($"embedded {rows.Count}/{chunks.Count}");
         }
-        await store.ReplaceAsync(library.Act.Eli, settings.EmbeddingModel, rows, ct);
+        await store.ReplaceAsync(library.CorpusId, settings.EmbeddingModel, rows, ct);
         var cost = Pricing.Cost(settings.EmbeddingModel, new UsageDetails { InputTokenCount = tokens });
         return new Result(rows.Count, tokens, cost);
     }

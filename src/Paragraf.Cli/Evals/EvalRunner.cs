@@ -26,6 +26,8 @@ public sealed record EvalOptions
     public int Parallelism { get; init; } = 4;
     /// <summary>The date the law is read on: fixed, so runs on different days compare.</summary>
     public DateOnly AsOf { get; init; } = new(2026, 11, 23);
+    /// <summary>Where the models run: "api" (Anthropic API) or "claude-code" (claude -p on the subscription).</summary>
+    public string Host { get; init; } = "api";
 }
 
 public sealed record QuestionResult
@@ -106,7 +108,7 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
     public async Task<(RunSummary Summary, IReadOnlyList<QuestionResult> Results)> RunAsync(
         IReadOnlyList<EvalQuestion> questions, EvalOptions options, Action<string> log, CancellationToken ct)
     {
-        var judge = new Judge(chat, options.JudgeModel);
+        var judge = new Judge(chat, options.JudgeModel, library);
         var results = new ConcurrentBag<QuestionResult>();
         var done = 0;
         await Parallel.ForEachAsync(questions, new ParallelOptions { MaxDegreeOfParallelism = options.Parallelism, CancellationToken = ct },
@@ -124,11 +126,11 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
 
     private async Task<QuestionResult> RunOneAsync(EvalQuestion q, EvalOptions options, Judge judge, CancellationToken ct)
     {
-        var expected = q.Expected.Select(e => UnitNumber.Parse(e.Article).ToString()).Distinct().ToList();
+        var expected = q.Expected.Select(e => e.Key).Distinct().ToList();
         try
         {
             var retrieval = await retriever.RetrieveAsync(q.Question, options.AsOf, options.Settings.Retrieval, ct);
-            var retrieved = retrieval.Articles.Select(a => a.Article.Key).ToList();
+            var retrieved = retrieval.Articles.Select(a => a.QualifiedKey).ToList();
             double? recall = expected.Count == 0 ? null : expected.Count(retrieved.Contains) / (double)expected.Count;
             int? firstRank = expected.Count == 0 ? null : retrieved.Select((k, i) => (k, i)).Where(x => expected.Contains(x.k)).Select(x => (int?)x.i + 1).FirstOrDefault();
             var cost = Pricing.Cost(options.Settings.RewriteModel, retrieval.RewriteUsage);
@@ -141,11 +143,11 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
             if (options.RetrievalOnly) return baseResult;
             if (options.Baseline) return await RunBaselineAsync(q, options, judge, retrieval, expected, baseResult, ct);
 
-            var tools = options.Settings.Answer.Tools ? new Paragraf.Rag.Payroll.LabourTools(library, null, options.AsOf) : null;
+            var tools = options.Settings.Answer.Tools && !library.IsMultiAct ? new Paragraf.Rag.Payroll.LabourTools(library, null, options.AsOf) : null;
             var answer = await answerer.AnswerAsync(q.Question, options.AsOf, retrieval, options.Settings.Answer, tools, ct);
             cost += answer.CostUsd;
             var citedArticles = answer.Citations.Where(c => c.Verified)
-                .Select(c => UnitNumber.TryParse(c.Citation.Article, out var n) ? n.ToString() : "").ToHashSet();
+                .Select(c => UnitNumber.TryParse(c.Citation.Article, out var n) ? Act.Qualify(library.IsMultiAct ? c.Citation.Act ?? "" : "", n.ToString()) : "").ToHashSet();
             var (verdict, judgeUsage) = q.AnswerPoints.Count == 0 ? (null, null) : await judge.GradeAsync(q, answer, ct);
             cost += Pricing.Cost(judge.Model, judgeUsage);
             return baseResult with
@@ -196,21 +198,27 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
 
         // The judge reads the answer against the articles paragraf retrieved plus the expected ones, so a correct answer
         // from memory is never marked as "outside the sources" for want of the article that supports it.
-        var sources = retrieval.Articles.Select(a => a.Article)
-            .Concat(expected.Select(e => library.Act.Find(UnitNumber.Parse(e), options.AsOf)).OfType<Article>())
-            .DistinctBy(a => a.Key)
-            .Select(a => a.Render(options.AsOf));
+        var sources = retrieval.Articles.Select(a => (Key: a.QualifiedKey, Text: a.Render(options.AsOf)))
+            .Concat(expected.Select(e => (Key: e, Text: library.Find(e, options.AsOf)?.Render(options.AsOf))).Where(x => x.Text is not null).Select(x => (x.Key, Text: x.Text!)))
+            .DistinctBy(x => x.Key)
+            .Select(x => judge.Source(x.Key, x.Text));
         var (verdict, judgeUsage) = q.AnswerPoints.Count == 0 ? (null, null) : await judge.GradeAsync(q, "plain_chat", text, sources, ct);
         cost += Pricing.Cost(judge.Model, judgeUsage);
 
         // Which articles the answer names ("art. 129 § 1", "Article 154", "ст. 36"): it has no citations to check.
+        // A plain answer about several acts names numbers without a code a program can read: there a mention counts for
+        // an expected article when the number matches, and is missing when no act has it.
         var mentioned = Paragraf.Core.Answers.ArticleMentions.Find(text);
+        bool Mentions(string key) => mentioned.Contains(library.IsMultiAct ? Act.Split(key).Number : key);
+        bool Missing(string m) => library.IsMultiAct
+            ? library.FindInAll(UnitNumber.Parse(m), options.AsOf).Count == 0
+            : library.Act.Find(UnitNumber.Parse(m), options.AsOf) is null;
         return baseResult with
         {
             Status = "PlainChat",
-            CitationRecall = expected.Count == 0 ? null : expected.Count(mentioned.Contains) / (double)expected.Count,
+            CitationRecall = expected.Count == 0 ? null : expected.Count(Mentions) / (double)expected.Count,
             Mentioned = mentioned.Order(StringComparer.Ordinal).ToList(),
-            MentionedMissing = mentioned.Where(m => library.Act.Find(UnitNumber.Parse(m), options.AsOf) is null).Order(StringComparer.Ordinal).ToList(),
+            MentionedMissing = mentioned.Where(Missing).Order(StringComparer.Ordinal).ToList(),
             PointsMet = verdict?.Points.Count(p => p.Met),
             Points = verdict is null ? null : q.AnswerPoints.Count,
             ContradictedClaims = verdict?.ContradictedClaims ?? [],
@@ -263,12 +271,12 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
         };
     }
 
-    public static string Describe(EvalOptions o) => o.Baseline
+    public static string Describe(EvalOptions o) => (o.Host == "api" ? "" : $"[models via {o.Host}; cost is the API-equivalent price] ") + (o.Baseline
         ? $"plain chat (baseline): {o.Settings.Answer.Model} effort {o.Settings.Answer.Effort}, given only the date, that the user is in Poland, and the question, " +
           $"no articles, no tools; judge {o.JudgeModel} reads the answer against the retrieved and the expected articles"
         : o.RetrievalOnly
         ? $"retrieval {o.Settings.Retrieval.Describe()}, rewrite {o.Settings.RewriteModel}, embeddings {o.Settings.EmbeddingModel}"
-        : $"retrieval {o.Settings.Retrieval.Describe()}, answer {o.Settings.Answer.Model} effort {o.Settings.Answer.Effort}{(o.Settings.Answer.Tools ? " with tools" : "")}, judge {o.JudgeModel}";
+        : $"retrieval {o.Settings.Retrieval.Describe()}, answer {o.Settings.Answer.Model} effort {o.Settings.Answer.Effort}{(o.Settings.Answer.Tools ? " with tools" : "")}, judge {o.JudgeModel}");
 
     private static double? Avg(IEnumerable<double> values)
     {

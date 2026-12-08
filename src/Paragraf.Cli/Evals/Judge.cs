@@ -24,11 +24,15 @@ public sealed record PointVerdict(
 /// anything the sources don't say. Everything that code can check (status, citations, retrieval)
 /// is checked by code instead; the judge only reads meaning.
 /// </summary>
-public sealed class Judge(IChatClient chat, string model)
+public sealed class Judge(IChatClient chat, string model, LawLibrary? library = null)
 {
     public string Model => model;
 
-    private const string Instructions = """
+    private string Instructions => library?.Domain == LawDomain.Tax
+        ? LabourInstructions.Replace("the Polish Labour Code", "Polish tax and social insurance law (the PIT, lump-sum tax, VAT, social insurance and health care benefits acts)")
+        : LabourInstructions;
+
+    private const string LabourInstructions = """
         You grade answers of a question-answering system about the Polish Labour Code. You get the question,
         the sources the system was given, the system's answer, and the points a correct answer must make.
 
@@ -46,7 +50,11 @@ public sealed class Judge(IChatClient chat, string model)
         """;
 
     public Task<(Verdict? Verdict, UsageDetails? Usage)> GradeAsync(EvalQuestion q, Answer answer, CancellationToken ct) =>
-        GradeAsync(q, answer.Status.ToString(), answer.Text, answer.Retrieval.Articles.Select(a => a.Article.Render(answer.AsOf)), ct);
+        GradeAsync(q, answer.Status.ToString(), answer.Text, answer.Retrieval.Articles.Select(a => Source(a.QualifiedKey, a.Render(answer.AsOf))), ct);
+
+    /// <summary>An article as the judge reads it: in a library of several acts, under the act's title.</summary>
+    public string Source(string key, string text) =>
+        library is { IsMultiAct: true } && library.ActByCode(Paragraf.Core.Law.Act.Split(key).Code) is { } act ? $"[{act.Title}]\n{text}" : text;
 
     /// <summary>Grades any answer text against the given articles, already rendered as they read on the date.</summary>
     public async Task<(Verdict? Verdict, UsageDetails? Usage)> GradeAsync(

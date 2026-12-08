@@ -1,11 +1,14 @@
 namespace Paragraf.Core.Law;
 
 /// <summary>
-/// A unit of search: one paragraph of an article, or a whole article that has no paragraphs.
-/// The answer model never sees chunks alone: retrieval finds chunks, then the whole articles they
-/// belong to go into the prompt ("small to big"), so a paragraph that says "w przypadkach
-/// określonych w § 1" arrives with its § 1.
+/// A unit of search: one paragraph (ustęp) of an article, a whole article that has no paragraphs, or, for a paragraph
+/// too long to embed and read whole (art. 21 ust. 1 of the PIT act lists 150 exemptions), a run of its points.
+/// The answer model never sees chunks alone when it can see more: retrieval finds chunks, then the whole articles they
+/// belong to go into the prompt ("small to big"), so a paragraph that says "w przypadkach określonych w § 1" arrives
+/// with its § 1. An article too long for that arrives as the chunks that were found.
 /// </summary>
+/// <param name="Article">The article's key: bare for the Labour Code (<c>151^1</c>), with the act's code for the
+/// tax acts (<c>pit:21</c>).</param>
 public sealed record Chunk(
     string Id,
     string Article,
@@ -13,16 +16,30 @@ public sealed record Chunk(
     Validity Validity,
     string Headings,
     string Body,
-    string Content)
+    string Content,
+    bool Ustepy = false)
 {
-    /// <summary>"art. 151¹ § 1" — how people cite it.</summary>
-    public string Citation => Paragraph is null
-        ? $"art. {UnitNumber.Parse(Article).ToDisplay()}"
-        : $"art. {UnitNumber.Parse(Article).ToDisplay()} § {UnitNumber.Parse(Paragraph).ToDisplay()}";
+    /// <summary>"art. 151¹ § 1" or "art. 30c ust. 1" — how people cite it.</summary>
+    public string Citation
+    {
+        get
+        {
+            var article = $"art. {UnitNumber.Parse(Act.Split(Article).Number).ToDisplay()}";
+            if (Paragraph is null) return article;
+            var paragraph = UnitNumber.Parse(Paragraph).ToDisplay();
+            return Ustepy ? $"{article} ust. {paragraph}" : $"{article} § {paragraph}";
+        }
+    }
 }
 
 public static class Chunker
 {
+    /// <summary>A paragraph longer than this is split into runs of its points. No paragraph of the Labour Code is.</summary>
+    public const int MaxChunkChars = 4000;
+
+    /// <summary>How much of a split paragraph's opening words each run repeats, so it says what the list is of.</summary>
+    private const int IntroChars = 400;
+
     public static IReadOnlyList<Chunk> Chunk(Act act)
     {
         var chunks = new List<Chunk>();
@@ -32,28 +49,60 @@ public static class Chunker
             var head = $"Art. {article.Number.ToDisplay()}.";
             if (article.Paragraphs.Count == 0)
             {
-                chunks.Add(Make(act, article, null, article.Validity, headings, $"{head} {article.Lead}"));
+                Add(chunks, act, article, null, article.Validity, headings, head, article.Lead);
                 continue;
             }
             foreach (var paragraph in article.Paragraphs.Where(p => !p.Repealed))
             {
                 var lead = string.IsNullOrEmpty(article.Lead) ? "" : article.Lead + " ";
-                var body = $"{head} {lead}§ {paragraph.Number.ToDisplay()}. {paragraph.Text}";
-                chunks.Add(Make(act, article, paragraph.Number.ToString(), Intersect(article.Validity, paragraph.Validity), headings, body));
+                Add(chunks, act, article, paragraph.Number.ToString(), Intersect(article.Validity, paragraph.Validity), headings,
+                    $"{head} {lead}{article.ParagraphLabel(paragraph.Number)}", paragraph.Text);
             }
         }
         return chunks;
     }
 
-    private static Chunk Make(Act act, Article article, string? paragraph, Validity validity, string headings, string body)
+    private static void Add(List<Chunk> chunks, Act act, Article article, string? paragraph, Validity validity, string headings, string label, string text)
     {
         var id = paragraph is null ? article.Key : $"{article.Key}§{paragraph}";
         if (validity.From is { } from) id += $"@{from:yyyy-MM-dd}";
         else if (validity.Until is { } until) id += $"@until-{until:yyyy-MM-dd}";
-        // The headings travel with the text into the embedding: "Czas pracy › Praca w godzinach nadliczbowych"
-        // says what a paragraph is about when its own words don't.
-        var content = $"{act.Title} › {headings}\n{body}";
-        return new Chunk(id, article.Key, paragraph, validity, headings, body, content);
+        id = Act.Qualify(act.Code, id);
+        var key = act.KeyOf(article);
+
+        var parts = Split(text);
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var body = $"{label} {parts[i]}";
+            // The headings travel with the text into the embedding: "Czas pracy › Praca w godzinach nadliczbowych"
+            // says what a paragraph is about when its own words don't.
+            var content = $"{act.Title} › {headings}\n{body}";
+            chunks.Add(new Chunk(parts.Count == 1 ? id : $"{id}#{i + 1}", key, paragraph, validity, headings, body, content, article.Ustepy));
+        }
+    }
+
+    /// <summary>
+    /// The text whole, or, when it is too long, runs of its list items (one per line, as the parsers keep them), each
+    /// after the opening words: "1. Wolne od podatku dochodowego są: … 148) przychody …".
+    /// </summary>
+    public static IReadOnlyList<string> Split(string text)
+    {
+        if (text.Length <= MaxChunkChars) return [text];
+        var lines = text.Split('\n');
+        var intro = lines[0].Length <= IntroChars ? lines[0] : lines[0][..IntroChars] + " …";
+        var parts = new List<string>();
+        var current = new System.Text.StringBuilder(lines[0].Length <= MaxChunkChars ? lines[0] : lines[0][..MaxChunkChars] + " …");
+        foreach (var line in lines.Skip(1))
+        {
+            if (current.Length + line.Length + 1 > MaxChunkChars)
+            {
+                parts.Add(current.ToString());
+                current.Clear().Append(intro).Append(" …");
+            }
+            current.Append('\n').Append(line.Length <= MaxChunkChars ? line : line[..MaxChunkChars] + " …");
+        }
+        parts.Add(current.ToString());
+        return parts;
     }
 
     private static Validity Intersect(Validity a, Validity b) => new(

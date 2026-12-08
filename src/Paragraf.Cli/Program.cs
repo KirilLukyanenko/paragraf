@@ -3,10 +3,17 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Paragraf.Cli;
 using Paragraf.Cli.Evals;
 using Paragraf.Rag;
 
 Console.OutputEncoding = Encoding.UTF8;
+
+string? ArgValue(string name)
+{
+    var at = Array.IndexOf(args, name);
+    return at >= 0 && at + 1 < args.Length ? args[at + 1] : null;
+}
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
@@ -14,7 +21,21 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
     EnvironmentName = Environments.Development, // reads user secrets
 });
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
+// --corpus picks the law before the services are built: the Labour Code (default) or the tax acts.
+var corpus = ArgValue("--corpus");
+if (corpus is not null) builder.Configuration["Paragraf:Corpus"] = corpus;
 builder.Services.AddParagraf(builder.Configuration);
+// --host claude-code: every model call goes through `claude -p` on the owner's subscription, not the API. Eval CLI only.
+var modelHost = ArgValue("--host") ?? "api";
+if (modelHost == "claude-code")
+{
+    var scratch = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "paragraf-claude-code")).FullName;
+    builder.Services.AddSingleton<IChatClient>(new ClaudeCodeChatClient(scratch));
+}
+else if (modelHost != "api")
+{
+    throw new ArgumentException($"unknown --host {modelHost}: api or claude-code");
+}
 builder.Services.AddSingleton<EvalRunner>();
 using var host = builder.Build();
 var services = host.Services;
@@ -26,6 +47,24 @@ var options = Options.Parse(args.Skip(1).ToArray());
 
 switch (command)
 {
+    case "show":
+    {
+        // Articles as the library reads them on a date: "paragraf show pit:30c vat:113#1 --corpus tax" (#n: one ustęp).
+        var library = services.GetRequiredService<LawLibrary>();
+        var date = options.AsOfGiven ? options.AsOf : library.IsMultiAct ? Paragraf.Core.Law.TaxActs.AsOf : options.AsOf;
+        foreach (var name in options.Positional)
+        {
+            var parts = name.Split('#', 2);
+            var article = library.Find(parts[0], date);
+            var paragraph = article is null || parts.Length == 1 ? null
+                : article.Paragraphs.FirstOrDefault(p => p.Number.ToString() == Paragraf.Core.Law.UnitNumber.Parse(parts[1]).ToString());
+            Console.WriteLine(article is null ? $"== {name}: not found on {date:yyyy-MM-dd}"
+                : parts.Length == 1 ? $"== {name} ({string.Join(" › ", article.Headings)})\n{article.Render(date)}\n"
+                : paragraph is null ? $"== {name}: no such ustęp; there are {string.Join(", ", article.Paragraphs.Select(p => p.Number.ToString()))}\n"
+                : $"== {name}\n{paragraph.Text}\n");
+        }
+        return 0;
+    }
     case "ingest":
     {
         var result = await services.GetRequiredService<Ingestion>().RunAsync(Console.WriteLine, cts.Token);
@@ -54,7 +93,7 @@ switch (command)
             Console.WriteLine($"  {(a.Verified ? "OK" : "!! not from a tool or the question")} amount {a.Text}");
         }
         Console.WriteLine();
-        Console.WriteLine($"sources: {string.Join(", ", answer.Retrieval.Articles.Select(a => "art. " + a.Article.Number.ToDisplay()))}");
+        Console.WriteLine($"sources: {string.Join(", ", answer.Retrieval.Articles.Select(a => "art. " + a.QualifiedKey))}");
         if (answer.Retrieval.Rewrite is { } rw) Console.WriteLine($"search query: {rw.PolishQuery} [{string.Join(", ", rw.Keywords)}]");
         var cost = answer.CostUsd + Pricing.Cost(settings.RewriteModel, answer.Retrieval.RewriteUsage);
         Console.WriteLine($"retrieval {answer.Retrieval.Elapsed.TotalSeconds:0.0}s, answer {answer.GenerationTime.TotalSeconds:0.0}s, " +
@@ -76,6 +115,7 @@ switch (command)
         }
 
         var engine = services.GetRequiredService<ParagrafEngine>();
+        var multiAct = services.GetRequiredService<LawLibrary>().IsMultiAct;
         var evalOptions = new EvalOptions
         {
             Name = options.Name ?? $"{DateTime.UtcNow:yyyyMMdd-HHmm}",
@@ -84,6 +124,9 @@ switch (command)
             Baseline = options.Baseline,
             JudgeModel = options.JudgeModel ?? "claude-sonnet-5-5",
             Parallelism = options.Parallelism ?? 4,
+            // The tax set was written against the acts as they read on TaxActs.AsOf.
+            AsOf = options.AsOfGiven ? options.AsOf : multiAct ? Paragraf.Core.Law.TaxActs.AsOf : new DateOnly(2026, 11, 23),
+            Host = modelHost,
         };
         Console.WriteLine($"{questions.Count} questions: {EvalRunner.Describe(evalOptions)}");
         var (summary, results) = await services.GetRequiredService<EvalRunner>().RunAsync(questions, evalOptions, Console.WriteLine, cts.Token);
@@ -161,6 +204,7 @@ switch (command)
     }
     default:
         Console.WriteLine("""
+            paragraf show pit:30c [key…]          print articles as parsed (with --corpus tax)
             paragraf ingest                         embed the Labour Code and load it into PostgreSQL
             paragraf ask "question" [options]       answer one question
             paragraf eval [options]                 run the eval set (evals/questions.jsonl)
@@ -169,6 +213,7 @@ switch (command)
             paragraf asks [--days N] [--file F] [--export F]
                                                     what the demo was asked; the misses as unlabelled eval questions
 
+            law and models: --corpus labour|tax (default labour)  --host api|claude-code (claude -p on the subscription; eval CLI only)
             options: --as-of yyyy-MM-dd  --model M  --effort low|medium|high  --articles K  --lexical-weight W
                      --no-vector --no-lexical --no-named --no-rewrite --no-tools
                      eval: --set questions|holdout --retrieval-only --baseline (a plain chat, no articles) --name N --sample N --ids q001,q002 --category lookup --judge M --parallel N
@@ -252,6 +297,8 @@ internal sealed class Options
                 case "--days": o.Days = int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--file": o.File = Next(); break;
                 case "--export": o.Export = Next(); break;
+                case "--corpus" or "--host": Next(); break; // read before the host is built
+
                 default: o.Positional.Add(args[i]); break;
             }
         }

@@ -5,7 +5,8 @@ using Paragraf.Core.Law;
 namespace Paragraf.Core.Answers;
 
 /// <summary>A citation as the model gave it: the unit and the words it relies on.</summary>
-public sealed record Citation(string Article, string? Paragraph, string Quote);
+/// <param name="Act">The act's code when there are several (<c>pit</c>); empty or null for the Labour Code.</param>
+public sealed record Citation(string Article, string? Paragraph, string Quote, string? Act = null);
 
 public enum CitationProblem
 {
@@ -33,10 +34,17 @@ public sealed record CheckedCitation(Citation Citation, CitationProblem Problem,
 public static partial class CitationCheck
 {
     public static IReadOnlyList<CheckedCitation> Check(Act act, DateOnly date, IReadOnlySet<string> sourceArticles, IEnumerable<Citation> citations) =>
-        citations.Select(c => CheckOne(act, date, sourceArticles, c)).ToList();
+        citations.Select(c => CheckOne(_ => act, date, sourceArticles, c)).ToList();
 
-    private static CheckedCitation CheckOne(Act act, DateOnly date, IReadOnlySet<string> sourceArticles, Citation citation)
+    /// <summary>Checks citations across several acts: <paramref name="actOf"/> finds an act by its code, and the source
+    /// keys carry the code (<c>pit:30c</c>).</summary>
+    public static IReadOnlyList<CheckedCitation> Check(Func<string, Act?> actOf, DateOnly date, IReadOnlySet<string> sourceArticles, IEnumerable<Citation> citations) =>
+        citations.Select(c => CheckOne(actOf, date, sourceArticles, c)).ToList();
+
+    private static CheckedCitation CheckOne(Func<string, Act?> actOf, DateOnly date, IReadOnlySet<string> sourceArticles, Citation citation)
     {
+        var code = (citation.Act ?? "").Trim().ToLowerInvariant();
+        if (actOf(code) is not { } act) return new(citation, CitationProblem.NotInSources, $"art. {citation.Article} ({citation.Act})");
         if (!UnitNumber.TryParse(citation.Article, out var articleNumber)) return new(citation, CitationProblem.Malformed, null);
         UnitNumber? paragraphNumber = null;
         if (!string.IsNullOrWhiteSpace(citation.Paragraph))
@@ -44,9 +52,11 @@ public static partial class CitationCheck
             if (!UnitNumber.TryParse(citation.Paragraph, out var p)) return new(citation, CitationProblem.Malformed, null);
             paragraphNumber = p;
         }
-        var display = paragraphNumber is { } pn ? $"art. {articleNumber.ToDisplay()} § {pn.ToDisplay()}" : $"art. {articleNumber.ToDisplay()}";
         var article = act.Find(articleNumber, date);
-        if (article is null || !sourceArticles.Contains(article.Key)) return new(citation, CitationProblem.NotInSources, display);
+        var display = (paragraphNumber is { } pn
+            ? $"art. {articleNumber.ToDisplay()} {(article?.Ustepy == true ? $"ust. {pn.ToDisplay()}" : $"§ {pn.ToDisplay()}")}"
+            : $"art. {articleNumber.ToDisplay()}") + (code.Length > 0 ? $" ({code})" : "");
+        if (article is null || !sourceArticles.Contains(act.KeyOf(article))) return new(citation, CitationProblem.NotInSources, display);
 
         string text;
         if (paragraphNumber is { } number)
