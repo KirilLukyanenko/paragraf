@@ -45,14 +45,19 @@ public sealed class Judge(IChatClient chat, string model)
         about wording.
         """;
 
-    public async Task<(Verdict? Verdict, UsageDetails? Usage)> GradeAsync(EvalQuestion q, Answer answer, CancellationToken ct)
+    public Task<(Verdict? Verdict, UsageDetails? Usage)> GradeAsync(EvalQuestion q, Answer answer, CancellationToken ct) =>
+        GradeAsync(q, answer.Status.ToString(), answer.Text, answer.Retrieval.Articles.Select(a => a.Article.Render(answer.AsOf)), ct);
+
+    /// <summary>Grades any answer text against the given articles, already rendered as they read on the date.</summary>
+    public async Task<(Verdict? Verdict, UsageDetails? Usage)> GradeAsync(
+        EvalQuestion q, string status, string text, IEnumerable<string> sources, CancellationToken ct)
     {
         var sb = new StringBuilder();
         sb.AppendLine("<question>").AppendLine(q.Question).AppendLine("</question>");
         sb.AppendLine("<sources>");
-        foreach (var a in answer.Retrieval.Articles) sb.AppendLine(a.Article.Render(answer.AsOf)).AppendLine();
+        foreach (var s in sources) sb.AppendLine(s).AppendLine();
         sb.AppendLine("</sources>");
-        sb.AppendLine($"<answer status=\"{answer.Status}\">").AppendLine(answer.Text).AppendLine("</answer>");
+        sb.AppendLine($"<answer status=\"{status}\">").AppendLine(text).AppendLine("</answer>");
         sb.AppendLine("<expected_points>");
         for (var i = 0; i < q.AnswerPoints.Count; i++) sb.AppendLine($"{i + 1}. {q.AnswerPoints[i]}");
         sb.AppendLine("</expected_points>");

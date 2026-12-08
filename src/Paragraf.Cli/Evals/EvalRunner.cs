@@ -16,6 +16,12 @@ public sealed record EvalOptions
     public required ParagrafSettings Settings { get; init; }
     /// <summary>Only retrieval: no answer and no judge. Costs the rewrite and the embeddings only.</summary>
     public bool RetrievalOnly { get; init; }
+    /// <summary>
+    /// A plain chat as the baseline: the same model and effort, given only the date, that the user is in Poland, and
+    /// the question, with no articles, no tools and no prompt of ours. Retrieval still runs, but only so the judge reads the answer
+    /// against the law (the retrieved articles and the expected ones), as it does for paragraf's answers.
+    /// </summary>
+    public bool Baseline { get; init; }
     public string JudgeModel { get; init; } = "claude-sonnet-5-5";
     public int Parallelism { get; init; } = 4;
     /// <summary>The date the law is read on: fixed, so runs on different days compare.</summary>
@@ -47,6 +53,9 @@ public sealed record QuestionResult
     public int? Points { get; init; }
     public IReadOnlyList<string> ContradictedClaims { get; init; } = [];
     public IReadOnlyList<string> OutsideClaims { get; init; } = [];
+    /// <summary>Baseline only: the articles the answer names, and those of them the code doesn't have on the date.</summary>
+    public IReadOnlyList<string>? Mentioned { get; init; }
+    public IReadOnlyList<string> MentionedMissing { get; init; } = [];
     public string? Answer { get; init; }
     public decimal CostUsd { get; init; }
     public double RetrievalMs { get; init; }
@@ -77,6 +86,8 @@ public sealed record RunSummary
     public double LatencyP50Ms { get; init; }
     public double LatencyP95Ms { get; init; }
     public int Errors { get; init; }
+    public bool Baseline { get; init; }
+    public double? AnswersNamingMissingArticles { get; init; }
     public IReadOnlyDictionary<string, CategorySummary> ByCategory { get; init; } = new Dictionary<string, CategorySummary>();
 }
 
@@ -128,6 +139,7 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
                 RetrievalMs = retrieval.Elapsed.TotalMilliseconds,
             };
             if (options.RetrievalOnly) return baseResult;
+            if (options.Baseline) return await RunBaselineAsync(q, options, judge, retrieval, expected, baseResult, ct);
 
             var tools = options.Settings.Answer.Tools ? new Paragraf.Rag.Payroll.LabourTools(library, null, options.AsOf) : null;
             var answer = await answerer.AnswerAsync(q.Question, options.AsOf, retrieval, options.Settings.Answer, tools, ct);
@@ -167,6 +179,48 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
         }
     }
 
+    private async Task<QuestionResult> RunBaselineAsync(EvalQuestion q, EvalOptions options, Judge judge, Retrieval retrieval,
+        IReadOnlyList<string> expected, QuestionResult baseResult, CancellationToken ct)
+    {
+        var settings = options.Settings.Answer;
+        var watch = Stopwatch.StartNew();
+        // What a chat app gives the model, and what a user would say first: the date and that they are in Poland (an English
+        // question about "my notice" is otherwise read as British or American). Nothing about the law.
+        var response = await chat.GetResponseAsync(
+            [new ChatMessage(ChatRole.System, $"Today is {options.AsOf:yyyy-MM-dd}. The user lives and works in Poland."), new ChatMessage(ChatRole.User, q.Question)],
+            new ChatOptions { ModelId = settings.Model, MaxOutputTokens = settings.MaxOutputTokens, Reasoning = new ReasoningOptions { Effort = settings.Effort } },
+            ct);
+        watch.Stop();
+        var text = response.Text;
+        var cost = baseResult.CostUsd + Pricing.Cost(settings.Model, response.Usage);
+
+        // The judge reads the answer against the articles paragraf retrieved plus the expected ones, so a correct answer
+        // from memory is never marked as "outside the sources" for want of the article that supports it.
+        var sources = retrieval.Articles.Select(a => a.Article)
+            .Concat(expected.Select(e => library.Act.Find(UnitNumber.Parse(e), options.AsOf)).OfType<Article>())
+            .DistinctBy(a => a.Key)
+            .Select(a => a.Render(options.AsOf));
+        var (verdict, judgeUsage) = q.AnswerPoints.Count == 0 ? (null, null) : await judge.GradeAsync(q, "plain_chat", text, sources, ct);
+        cost += Pricing.Cost(judge.Model, judgeUsage);
+
+        // Which articles the answer names ("art. 129 § 1", "Article 154", "ст. 36"): it has no citations to check.
+        var mentioned = Paragraf.Core.Answers.ArticleMentions.Find(text);
+        return baseResult with
+        {
+            Status = "PlainChat",
+            CitationRecall = expected.Count == 0 ? null : expected.Count(mentioned.Contains) / (double)expected.Count,
+            Mentioned = mentioned.Order(StringComparer.Ordinal).ToList(),
+            MentionedMissing = mentioned.Where(m => library.Act.Find(UnitNumber.Parse(m), options.AsOf) is null).Order(StringComparer.Ordinal).ToList(),
+            PointsMet = verdict?.Points.Count(p => p.Met),
+            Points = verdict is null ? null : q.AnswerPoints.Count,
+            ContradictedClaims = verdict?.ContradictedClaims ?? [],
+            OutsideClaims = verdict?.OutsideClaims ?? [],
+            Answer = text,
+            CostUsd = cost,
+            GenerationMs = watch.Elapsed.TotalMilliseconds,
+        };
+    }
+
     private static RunSummary Summarize(IReadOnlyList<QuestionResult> r, EvalOptions options)
     {
         var ok = r.Where(x => x.Error is null).ToList();
@@ -183,10 +237,13 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
             RetrievalRecall = Avg(answerable.Select(x => x.RetrievalRecall!.Value)) ?? 0,
             RetrievalAllFound = Avg(answerable.Select(x => x.RetrievalRecall == 1.0 ? 1.0 : 0.0)) ?? 0,
             Mrr = Avg(answerable.Select(x => x.FirstExpectedRank is { } k ? 1.0 / k : 0.0)) ?? 0,
-            StatusAccuracy = Avg(answered.Select(x => x.StatusOk == true ? 1.0 : 0.0)),
+            Baseline = options.Baseline,
+            AnswersNamingMissingArticles = options.Baseline && answered.Count > 0 ? answered.Count(x => x.MentionedMissing.Count > 0) / (double)answered.Count : null,
+            // A plain chat has no status and no citations to check: those stay empty for it.
+            StatusAccuracy = Avg(answered.Where(x => x.StatusOk is not null).Select(x => x.StatusOk == true ? 1.0 : 0.0)),
             CitationPrecision = answered.Sum(x => x.Citations) == 0 ? null : answered.Sum(x => x.VerifiedCitations) / (double)answered.Sum(x => x.Citations),
             CitationRecall = Avg(answered.Where(x => x.CitationRecall is not null).Select(x => x.CitationRecall!.Value)),
-            GroundedRate = Avg(answered.Select(x => x.Grounded == true ? 1.0 : 0.0)),
+            GroundedRate = Avg(answered.Where(x => x.Grounded is not null).Select(x => x.Grounded == true ? 1.0 : 0.0)),
             LanguageRate = Avg(answered.Where(x => x.LanguageOk is not null).Select(x => x.LanguageOk == true ? 1.0 : 0.0)),
             LanguageRewrites = answered.Count(x => x.LanguageRewritten),
             PointsMetRate = answered.Sum(x => x.Points ?? 0) == 0 ? null : answered.Sum(x => x.PointsMet ?? 0) / (double)answered.Sum(x => x.Points ?? 0),
@@ -206,7 +263,10 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
         };
     }
 
-    public static string Describe(EvalOptions o) => o.RetrievalOnly
+    public static string Describe(EvalOptions o) => o.Baseline
+        ? $"plain chat (baseline): {o.Settings.Answer.Model} effort {o.Settings.Answer.Effort}, given only the date, that the user is in Poland, and the question, " +
+          $"no articles, no tools; judge {o.JudgeModel} reads the answer against the retrieved and the expected articles"
+        : o.RetrievalOnly
         ? $"retrieval {o.Settings.Retrieval.Describe()}, rewrite {o.Settings.RewriteModel}, embeddings {o.Settings.EmbeddingModel}"
         : $"retrieval {o.Settings.Retrieval.Describe()}, answer {o.Settings.Answer.Model} effort {o.Settings.Answer.Effort}{(o.Settings.Answer.Tools ? " with tools" : "")}, judge {o.JudgeModel}";
 
@@ -239,7 +299,15 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
         sb.AppendLine($"| Retrieval recall (expected articles among those given to the model) | {P(s.RetrievalRecall)} |");
         sb.AppendLine($"| All expected articles retrieved | {P(s.RetrievalAllFound)} |");
         sb.AppendLine($"| MRR of the first expected article | {s.Mrr:0.000} |");
-        if (s.StatusAccuracy is not null)
+        if (s.Baseline)
+        {
+            sb.AppendLine($"| Expected articles named in the answer (no citations to verify) | {P(s.CitationRecall)} |");
+            sb.AppendLine($"| Answers naming an article the code doesn't have on the date | {P(s.AnswersNamingMissingArticles)} |");
+            sb.AppendLine($"| Expected points made (judge) | {P(s.PointsMetRate)} |");
+            sb.AppendLine($"| Answers contradicting the law (judge) | {P(s.AnswersContradictingSources)} |");
+            sb.AppendLine($"| Answers adding law from outside the articles (judge) | {P(s.AnswersWithOutsideClaims)} |");
+        }
+        else if (s.StatusAccuracy is not null)
         {
             sb.AppendLine($"| Status correct (answers / says not in the code / out of scope) | {P(s.StatusAccuracy)} |");
             sb.AppendLine($"| Citation precision (citations verified by code) | {P(s.CitationPrecision)} |");
@@ -261,7 +329,10 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
         {
             sb.AppendLine($"| {category} | {c.Questions} | {P(c.RetrievalRecall)} | {P(c.StatusAccuracy)} | {P(c.PointsMetRate)} | {P(c.GroundedRate)} |");
         }
-        var misses = results.Where(r => r.RetrievalRecall is < 1.0 || r.StatusOk == false || r.Grounded == false || r.ContradictedClaims.Count > 0 || r.OutsideClaims.Count > 0 || r.Error is not null).ToList();
+        // A baseline's misses are about its answer: retrieval there only picks what the judge reads.
+        var misses = s.Baseline
+            ? results.Where(r => r.PointsMet < r.Points || r.MentionedMissing.Count > 0 || r.ContradictedClaims.Count > 0 || r.OutsideClaims.Count > 0 || r.Error is not null).ToList()
+            : results.Where(r => r.RetrievalRecall is < 1.0 || r.StatusOk == false || r.Grounded == false || r.ContradictedClaims.Count > 0 || r.OutsideClaims.Count > 0 || r.Error is not null).ToList();
         if (misses.Count > 0)
         {
             sb.AppendLine().AppendLine("## Misses").AppendLine();
@@ -269,7 +340,9 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
             {
                 var why = new List<string>();
                 if (r.Error is not null) why.Add($"error: {r.Error}");
-                if (r.RetrievalRecall is < 1.0) why.Add($"retrieved {string.Join(", ", r.Retrieved)}; expected {string.Join(", ", r.Expected)}");
+                if (s.Baseline && r.PointsMet < r.Points) why.Add($"points {r.PointsMet}/{r.Points}");
+                if (r.MentionedMissing.Count > 0) why.Add($"names articles the code doesn't have: {string.Join(", ", r.MentionedMissing)}");
+                if (!s.Baseline && r.RetrievalRecall is < 1.0) why.Add($"retrieved {string.Join(", ", r.Retrieved)}; expected {string.Join(", ", r.Expected)}");
                 if (r.StatusOk == false) why.Add($"status {r.Status}");
                 if (r.Grounded == false) why.Add($"citations: {string.Join("; ", r.CitationProblems.DefaultIfEmpty("none given"))}");
                 if (r.ContradictedClaims.Count > 0) why.Add($"CONTRADICTS: {string.Join(" | ", r.ContradictedClaims)}");

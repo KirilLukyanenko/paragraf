@@ -81,6 +81,7 @@ switch (command)
             Name = options.Name ?? $"{DateTime.UtcNow:yyyyMMdd-HHmm}",
             Settings = options.Apply(engine.Defaults),
             RetrievalOnly = options.RetrievalOnly,
+            Baseline = options.Baseline,
             JudgeModel = options.JudgeModel ?? "claude-sonnet-5-5",
             Parallelism = options.Parallelism ?? 4,
         };
@@ -170,7 +171,7 @@ switch (command)
 
             options: --as-of yyyy-MM-dd  --model M  --effort low|medium|high  --articles K  --lexical-weight W
                      --no-vector --no-lexical --no-named --no-rewrite --no-tools
-                     eval: --set questions|holdout --retrieval-only --name N --sample N --ids q001,q002 --category lookup --judge M --parallel N
+                     eval: --set questions|holdout --retrieval-only --baseline (a plain chat, no articles) --name N --sample N --ids q001,q002 --category lookup --judge M --parallel N
                            gates (exit 2 below): --min-recall F --min-status F --min-grounded F; eval-payroll: --min-correct F
             """);
         return command == "help" ? 0 : 1;
@@ -193,6 +194,7 @@ internal sealed class Options
     public bool NoNamed { get; private set; }
     public bool NoRewrite { get; private set; }
     public bool RetrievalOnly { get; private set; }
+    public bool Baseline { get; private set; }
     public string? Name { get; private set; }
     public int? Sample { get; private set; }
     public HashSet<string> Ids { get; } = [];
@@ -237,6 +239,7 @@ internal sealed class Options
                 case "--no-named": o.NoNamed = true; break;
                 case "--no-rewrite": o.NoRewrite = true; break;
                 case "--retrieval-only": o.RetrievalOnly = true; break;
+                case "--baseline": o.Baseline = true; break;
                 case "--name": o.Name = Next(); break;
                 case "--sample": o.Sample = int.Parse(Next()); break;
                 case "--ids": foreach (var id in Next().Split(',')) o.Ids.Add(id.Trim()); break;

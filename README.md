@@ -246,6 +246,26 @@ arithmetic itself. A `deduction_limits` calculation (art. 87 § 3–4, art. 108 
 [a re-run of those two questions](evals/runs/answers-sonnet-5-5-medium-tools-deductions.md) both answers are grounded,
 with every expected point.
 
+### Against a plain chat
+
+Is any of this better than asking a chat? [A baseline run](evals/runs/baseline-sonnet-5-5-medium.md) gave the same
+model, Sonnet 5.5, the 75 answerable questions with only the date and "the user lives and works in Poland": no
+articles, no tools, no prompt of ours. The same judge read its answers against the law.
+
+| On the same 75 questions | paragraf (Sonnet 5.5, tools) | Plain chat (Sonnet 5.5) |
+|---|---|---|
+| Expected points made | **96.0%** | 86.4% |
+| Answers with every expected point | **68** | 57 |
+| Answers with a material error | **0** | 20 (27%) |
+| Answers citing the expected article | **95.3%**, quotes verified | 70.0%, named and not checked |
+| Cost per question | $0.043 | $0.030 |
+
+The judge flagged 63 of the plain chat's answers. A long answer from memory states many rules the judge wasn't shown,
+so [each flag was read against the code](evals/runs/baseline-sonnet-5-5-medium-review.md): 20 answers hold a wrong
+period, amount or entitlement. Six of them give the law as it read before an amendment, among them 7 days to appeal a
+dismissal (21 days since 2017) and 7 days to correct the employment certificate (14 since 2019). The chat sounds as
+sure about those as about the rest.
+
 ### What went wrong and what changed because of it
 
 | Found by | Problem | Change |
@@ -341,6 +361,7 @@ dotnet run --project src/Paragraf.Cli -- ask "Ile dni urlopu po 11 latach pracy?
 dotnet run --project src/Paragraf.Cli -- ask "Co to jest mobbing?" --as-of 2026-11-01
 dotnet run --project src/Paragraf.Cli -- eval --retrieval-only       # about $0.02
 dotnet run --project src/Paragraf.Cli -- eval --sample 10            # about $0.60
+dotnet run --project src/Paragraf.Cli -- eval --baseline --model claude-sonnet-5-5 --category lookup,multi_article,numeric,ambiguous_or_false_premise   # a plain chat, about $2.20
 dotnet run --project src/Paragraf.Api                                # the page and /api/ask
 ```
 
