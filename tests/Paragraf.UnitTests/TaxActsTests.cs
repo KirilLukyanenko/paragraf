@@ -116,3 +116,99 @@ public class TaxActsTests(ITestOutputHelper output)
         Assert.True(swallowed.Count <= 3, $"{swallowed.Count} ustępy inside others: {string.Join("; ", swallowed.Take(20))}");
     }
 }
+
+public class LongParagraphChunkTests
+{
+    [Fact]
+    public void A_long_list_is_split_between_points_and_never_inside_one()
+    {
+        var text = TaxCorpus.Ustep("pit", "21", "1");
+        var parts = Chunker.Split(text);
+        Assert.True(parts.Count > 50, $"{parts.Count} parts");
+        Assert.All(parts, p => Assert.True(p.Length <= Chunker.MaxChunkChars + 500, $"{p.Length} characters"));
+        Assert.All(parts.Skip(1), p => Assert.StartsWith("Wolne od podatku dochodowego są:", p));
+
+        // The exemption for the young: its letters and its closing words stay with "148)".
+        var young = Assert.Single(parts, p => p.Contains("\n148) przychody:", StringComparison.Ordinal));
+        Assert.Contains("e) z zasiłku macierzyńskiego", young);
+        Assert.Contains("– otrzymane przez podatnika do ukończenia 26. roku życia, do wysokości nieprzekraczającej w roku podatkowym kwoty 85 528 zł;", young);
+
+        // Nothing is lost: every line of the paragraph is in some part.
+        foreach (var line in text.Split('\n').Skip(1).Where(l => l.Length is > 0 and <= Chunker.MaxChunkChars))
+        {
+            Assert.Contains(parts, p => p.Contains(line, StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void A_paragraph_short_enough_is_one_chunk() =>
+        Assert.Single(Chunker.Split(TaxCorpus.Ustep("vat", "113", "1")));
+}
+
+public class SpentProvisionTests(ITestOutputHelper output)
+{
+    [Fact]
+    public void A_provision_for_a_closed_period_stops_applying_after_it()
+    {
+        var vat = TaxCorpus.Act("vat");
+        // "W roku 2023:" and "W okresie od dnia 1 stycznia 2011 r. do dnia 31 grudnia 2018 r.": spent now, found then.
+        Assert.Null(vat.Find(UnitNumber.Parse("146ea"), TaxActs.AsOf));
+        Assert.NotNull(vat.Find(UnitNumber.Parse("146ea"), new DateOnly(2023, 6, 1)));
+        Assert.Null(vat.Find(UnitNumber.Parse("146a"), TaxActs.AsOf));
+        Assert.NotNull(vat.Find(UnitNumber.Parse("146a"), new DateOnly(2018, 12, 31)));
+        // The 23 % in force today: its period ends on a condition, so it stays open.
+        Assert.NotNull(vat.Find(UnitNumber.Parse("146ef"), TaxActs.AsOf));
+        Assert.NotNull(vat.Find(UnitNumber.Parse("41"), TaxActs.AsOf));
+    }
+
+    [Fact]
+    public void Reports_every_spent_provision()
+    {
+        var spent = TaxCorpus.Results.SelectMany(r => r.Act.Articles.Where(a => !a.Repealed).SelectMany(a =>
+            (a.Validity.Until is { } until ? [$"{r.Act.Code}:{a.Key} until {until:yyyy-MM-dd}"] : Array.Empty<string>())
+            .Concat(a.Paragraphs.Where(p => p.Validity.Until is not null && a.Validity.Until is null)
+                .Select(p => $"{r.Act.Code}:{a.Key} ust. {p.Number} until {p.Validity.Until:yyyy-MM-dd}")))).ToList();
+        foreach (var s in spent) output.WriteLine(s);
+        Assert.InRange(spent.Count, 2, 60);
+    }
+
+    [Theory]
+    [InlineData("W roku 2023:", "2024-01-01")]
+    [InlineData("W okresie od dnia 1 stycznia 2011 r. do dnia 31 grudnia 2018 r., z zastrzeżeniem art. 146f:", "2019-01-01")]
+    [InlineData("W okresie od dnia 1 stycznia 2024 r. do końca roku, w którym suma wydatków", null)]
+    [InlineData("W roku podatkowym podatnik", null)]
+    public void The_period_is_read_from_the_opening_words(string text, string? spent) =>
+        Assert.Equal(spent is null ? null : DateOnly.Parse(spent), UnifiedTextParser.SpentFrom(text));
+}
+
+public class ValueSetterTests(ITestOutputHelper output)
+{
+    [Fact]
+    public void The_VAT_rate_in_force_is_found_from_art_41()
+    {
+        var index = ValueSetters.Index(TaxCorpus.Act("vat"));
+        var setters = index[UnitNumber.Parse("41")].Select(n => n.ToString()).ToList();
+        output.WriteLine(string.Join(", ", setters));
+        Assert.Contains("146ef", setters);
+        Assert.Contains("146ea", setters); // spent now (W roku 2023), so search drops it by date
+    }
+
+    [Fact]
+    public void Reports_every_setter()
+    {
+        foreach (var r in TaxCorpus.Results)
+        {
+            foreach (var (target, setters) in ValueSetters.Index(r.Act).OrderBy(e => e.Key))
+            {
+                var live = setters.Where(s => r.Act.Find(s, TaxActs.AsOf) is { } a && ValueSetters.MayApply(ValueSetters.TextOf(a), TaxActs.AsOf)).ToList();
+                output.WriteLine($"{r.Act.Code}:{target} <- {string.Join(", ", setters)} (in force: {string.Join(", ", live)})");
+            }
+        }
+    }
+
+    [Fact]
+    public void Only_a_value_set_for_another_article_counts() =>
+        Assert.Equal(["41", "109"], ValueSetters.Targets(
+            "1) stawka podatku, o której mowa w art. 41 ust. 1 i 13, art. 109 ust. 2, wynosi 23 %; " +
+            "2) podatnik, o którym mowa w art. 15, składa deklarację.").Select(n => n.ToString()));
+}

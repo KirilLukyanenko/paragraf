@@ -39,7 +39,23 @@ public sealed class LawLibrary
         _byId = Chunks.ToDictionary(c => c.Id);
         _order = Chunks.Select((c, i) => (c.Id, i)).ToDictionary(x => x.Id, x => x.i);
         Bm25 = new Bm25Index(Chunks.Select(c => (c.Id, c.Content)));
+        _setters = acts.SelectMany(a => ValueSetters.Index(a).Select(e => (Key: Act.Qualify(a.Code, e.Key.ToString()), Setters: e.Value.Select(s => Act.Qualify(a.Code, s.ToString())).ToList())))
+            .ToDictionary(e => e.Key, e => (IReadOnlyList<string>)e.Setters);
     }
+
+    private readonly Dictionary<string, IReadOnlyList<string>> _setters;
+
+    /// <summary>
+    /// Provisions in force on the date that set a rate or an amount the article defines (<see cref="ValueSetters"/>),
+    /// the newest first: art. 41 of the VAT act says 22 %, art. 146ef sets 23 %.
+    /// </summary>
+    public IReadOnlyList<string> SettersOf(string key, DateOnly date) =>
+        _setters.GetValueOrDefault(key, [])
+            .Select(k => (Key: k, Article: Find(k, date)))
+            .Where(s => s.Article is { Repealed: false } a && ValueSetters.MayApply(ValueSetters.TextOf(a), date))
+            .OrderByDescending(s => ValueSetters.LatestYear(ValueSetters.TextOf(s.Article!)))
+            .Select(s => s.Key)
+            .ToList();
 
     public Bm25Index Bm25 { get; }
 

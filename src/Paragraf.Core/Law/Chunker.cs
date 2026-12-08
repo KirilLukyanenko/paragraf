@@ -82,27 +82,69 @@ public static class Chunker
     }
 
     /// <summary>
-    /// The text whole, or, when it is too long, runs of its list items (one per line, as the parsers keep them), each
-    /// after the opening words: "1. Wolne od podatku dochodowego są: … 148) przychody …".
+    /// How long a run of points may grow. Short runs keep a point's embedding about that point: art. 21 ust. 1 pkt 148
+    /// of the PIT act (the exemption for the young) in a run of 4,000 characters is one exemption among a dozen.
+    /// </summary>
+    public const int PartChars = 1500;
+
+    private static readonly System.Text.RegularExpressions.Regex PointStart = new(@"^\d+[a-z]*\)");
+
+    /// <summary>
+    /// The text whole, or, when it is too long, runs of its points, each after the opening words: "1. Wolne od podatku
+    /// dochodowego są: … 148) przychody: a) … – otrzymane przez podatnika do ukończenia 26. roku życia …". A point
+    /// ("148)" and its letters and tirets, one per line as the parsers keep them) is never cut, unless it alone is
+    /// longer than <see cref="MaxChunkChars"/>; a run holds whole points up to <see cref="PartChars"/>.
     /// </summary>
     public static IReadOnlyList<string> Split(string text)
     {
         if (text.Length <= MaxChunkChars) return [text];
         var lines = text.Split('\n');
         var intro = lines[0].Length <= IntroChars ? lines[0] : lines[0][..IntroChars] + " …";
-        var parts = new List<string>();
-        var current = new System.Text.StringBuilder(lines[0].Length <= MaxChunkChars ? lines[0] : lines[0][..MaxChunkChars] + " …");
-        foreach (var line in lines.Skip(1))
+
+        var points = new List<List<string>>();
+        foreach (var line in lines)
         {
-            if (current.Length + line.Length + 1 > MaxChunkChars)
+            if (points.Count == 0 || PointStart.IsMatch(line)) points.Add([]);
+            points[^1].Add(Cut(line));
+        }
+
+        var parts = new List<string>();
+        var current = new System.Text.StringBuilder(Cut(lines[0]));
+        var empty = false; // the run holds only the repeated opening words
+        // The opening line starts the first run; lines under it before the first point come next.
+        foreach (var piece in new[] { points[0].Skip(1).ToList() }.Concat(points.Skip(1)).SelectMany(Pieces))
+        {
+            if (piece.Length == 0) continue;
+            if (!empty && current.Length + piece.Length + 1 > PartChars)
             {
                 parts.Add(current.ToString());
                 current.Clear().Append(intro).Append(" …");
+                empty = true;
             }
-            current.Append('\n').Append(line.Length <= MaxChunkChars ? line : line[..MaxChunkChars] + " …");
+            current.Append('\n').Append(piece);
+            empty = false;
         }
         parts.Add(current.ToString());
         return parts;
+
+        static string Cut(string line) => line.Length <= MaxChunkChars ? line : line[..MaxChunkChars] + " …";
+
+        // A point whole, or, when it alone is too long, runs of its lines.
+        static IEnumerable<string> Pieces(List<string> point)
+        {
+            var piece = new System.Text.StringBuilder();
+            foreach (var line in point)
+            {
+                if (piece.Length > 0 && piece.Length + line.Length + 1 > MaxChunkChars)
+                {
+                    yield return piece.ToString();
+                    piece.Clear();
+                }
+                if (piece.Length > 0) piece.Append('\n');
+                piece.Append(line);
+            }
+            yield return piece.ToString();
+        }
     }
 
     private static Validity Intersect(Validity a, Validity b) => new(

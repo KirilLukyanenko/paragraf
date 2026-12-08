@@ -23,15 +23,19 @@ public sealed class ChunkStore(NpgsqlDataSource dataSource)
         return builder.Build();
     }
 
-    /// <summary>Chunks are derived data: each ingestion drops and recreates their table, so the schema follows the code.</summary>
-    public async Task RecreateSchemaAsync(CancellationToken ct = default)
+    /// <summary>
+    /// Creates the tables if they are missing. Several corpora (the Labour Code, the tax acts) share the chunks table,
+    /// and an ingestion replaces only its own corpus's rows (<see cref="ReplaceAsync"/>): dropping the table here would
+    /// delete the other corpus. A change to the table's columns needs the table dropped by hand, then every corpus
+    /// ingested again.
+    /// </summary>
+    public async Task EnsureSchemaAsync(CancellationToken ct = default)
     {
         await using var connection = await dataSource.OpenConnectionAsync(ct);
         await connection.ExecuteAsync("create extension if not exists vector");
         await connection.ReloadTypesAsync(ct);
         await connection.ExecuteAsync($"""
-            drop table if exists chunks;
-            create table chunks (
+            create table if not exists chunks (
                 id          text primary key,
                 act         text not null,
                 article     text not null,
@@ -43,7 +47,7 @@ public sealed class ChunkStore(NpgsqlDataSource dataSource)
                 body        text not null,
                 embedding   vector({Dimensions}) not null
             );
-            create index chunks_embedding on chunks using hnsw (embedding vector_cosine_ops);
+            create index if not exists chunks_embedding on chunks using hnsw (embedding vector_cosine_ops);
             create table if not exists ingestions (
                 id              bigint generated always as identity primary key,
                 act             text not null,
@@ -96,6 +100,19 @@ public sealed class ChunkStore(NpgsqlDataSource dataSource)
             order by embedding <=> @embedding
             limit @limit
             """, new { act, embedding = new Vector(embedding), date, limit }, tx);
+        return hits.ToList();
+    }
+
+    /// <summary>Every chunk of the given articles in force on the date, nearest first: an exact scan over a few dozen rows.</summary>
+    public async Task<IReadOnlyList<Hit>> RankWithinAsync(string act, float[] embedding, IReadOnlyList<string> articles, DateOnly date, CancellationToken ct = default)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(ct);
+        var hits = await connection.QueryAsync<Hit>($"""
+            select id, article, paragraph, (1 - (embedding <=> @embedding))::float8 as score
+            from chunks
+            where act = @act and article = any(@articles) and {InForce}
+            order by embedding <=> @embedding
+            """, new { act, embedding = new Vector(embedding), articles = articles.ToArray(), date });
         return hits.ToList();
     }
 

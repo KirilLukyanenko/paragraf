@@ -38,6 +38,12 @@ public sealed record QuestionResult
     public required IReadOnlyList<string> Expected { get; init; }
     public required IReadOnlyList<string> Retrieved { get; init; }
     public double? RetrievalRecall { get; init; }
+    /// <summary>Share of the evidence quotes that are in the text the model reads: for a long article, only its parts
+    /// that were found go in, so the article can be retrieved and the quote still missing.</summary>
+    public double? EvidenceRecall { get; init; }
+    public IReadOnlyList<string> EvidenceMissing { get; init; } = [];
+    /// <summary>Characters of law the model reads: what the sources add to the prompt.</summary>
+    public int SourceChars { get; init; }
     public int? FirstExpectedRank { get; init; }
     public string? Status { get; init; }
     public bool? StatusOk { get; init; }
@@ -73,6 +79,8 @@ public sealed record RunSummary
     public required int Questions { get; init; }
     public double RetrievalRecall { get; init; }
     public double RetrievalAllFound { get; init; }
+    public double? EvidenceRecall { get; init; }
+    public double SourceCharsMean { get; init; }
     public double Mrr { get; init; }
     public double? StatusAccuracy { get; init; }
     public double? CitationPrecision { get; init; }
@@ -132,12 +140,17 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
             var retrieval = await retriever.RetrieveAsync(q.Question, options.AsOf, options.Settings.Retrieval, ct);
             var retrieved = retrieval.Articles.Select(a => a.QualifiedKey).ToList();
             double? recall = expected.Count == 0 ? null : expected.Count(retrieved.Contains) / (double)expected.Count;
+            var sources = retrieval.Articles.Select(a => a.Render(options.AsOf)).ToList();
+            var missingEvidence = expected.Count == 0 ? [] : q.Evidence.Where(e => !sources.Any(t => Paragraf.Core.Answers.CitationCheck.QuoteIsIn(e, t))).ToList();
             int? firstRank = expected.Count == 0 ? null : retrieved.Select((k, i) => (k, i)).Where(x => expected.Contains(x.k)).Select(x => (int?)x.i + 1).FirstOrDefault();
             var cost = Pricing.Cost(options.Settings.RewriteModel, retrieval.RewriteUsage);
             var baseResult = new QuestionResult
             {
                 Id = q.Id, Category = q.Category, Lang = q.Lang, Expected = expected, Retrieved = retrieved,
                 RetrievalRecall = recall, FirstExpectedRank = firstRank, CostUsd = cost,
+                EvidenceRecall = expected.Count == 0 || q.Evidence.Count == 0 ? null : 1.0 - missingEvidence.Count / (double)q.Evidence.Count,
+                EvidenceMissing = missingEvidence,
+                SourceChars = sources.Sum(s => s.Length),
                 RetrievalMs = retrieval.Elapsed.TotalMilliseconds,
             };
             if (options.RetrievalOnly) return baseResult;
@@ -244,6 +257,8 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
             Questions = r.Count,
             RetrievalRecall = Avg(answerable.Select(x => x.RetrievalRecall!.Value)) ?? 0,
             RetrievalAllFound = Avg(answerable.Select(x => x.RetrievalRecall == 1.0 ? 1.0 : 0.0)) ?? 0,
+            EvidenceRecall = Avg(answerable.Where(x => x.EvidenceRecall is not null).Select(x => x.EvidenceRecall!.Value)),
+            SourceCharsMean = Avg(ok.Select(x => (double)x.SourceChars)) ?? 0,
             Mrr = Avg(answerable.Select(x => x.FirstExpectedRank is { } k ? 1.0 / k : 0.0)) ?? 0,
             Baseline = options.Baseline,
             AnswersNamingMissingArticles = options.Baseline && answered.Count > 0 ? answered.Count(x => x.MentionedMissing.Count > 0) / (double)answered.Count : null,
@@ -306,6 +321,8 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
         sb.AppendLine("| Metric | Value |").AppendLine("|---|---|");
         sb.AppendLine($"| Retrieval recall (expected articles among those given to the model) | {P(s.RetrievalRecall)} |");
         sb.AppendLine($"| All expected articles retrieved | {P(s.RetrievalAllFound)} |");
+        if (s.EvidenceRecall is not null) sb.AppendLine($"| Evidence quotes in the text the model reads | {P(s.EvidenceRecall)} |");
+        if (s.SourceCharsMean > 0) sb.AppendLine($"| Characters of law in the prompt (mean) | {s.SourceCharsMean:N0} |");
         sb.AppendLine($"| MRR of the first expected article | {s.Mrr:0.000} |");
         if (s.Baseline)
         {
@@ -340,7 +357,7 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
         // A baseline's misses are about its answer: retrieval there only picks what the judge reads.
         var misses = s.Baseline
             ? results.Where(r => r.PointsMet < r.Points || r.MentionedMissing.Count > 0 || r.ContradictedClaims.Count > 0 || r.OutsideClaims.Count > 0 || r.Error is not null).ToList()
-            : results.Where(r => r.RetrievalRecall is < 1.0 || r.StatusOk == false || r.Grounded == false || r.ContradictedClaims.Count > 0 || r.OutsideClaims.Count > 0 || r.Error is not null).ToList();
+            : results.Where(r => r.RetrievalRecall is < 1.0 || r.EvidenceRecall is < 1.0 || r.StatusOk == false || r.Grounded == false || r.ContradictedClaims.Count > 0 || r.OutsideClaims.Count > 0 || r.Error is not null).ToList();
         if (misses.Count > 0)
         {
             sb.AppendLine().AppendLine("## Misses").AppendLine();
@@ -351,6 +368,7 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
                 if (s.Baseline && r.PointsMet < r.Points) why.Add($"points {r.PointsMet}/{r.Points}");
                 if (r.MentionedMissing.Count > 0) why.Add($"names articles the code doesn't have: {string.Join(", ", r.MentionedMissing)}");
                 if (!s.Baseline && r.RetrievalRecall is < 1.0) why.Add($"retrieved {string.Join(", ", r.Retrieved)}; expected {string.Join(", ", r.Expected)}");
+                if (!s.Baseline && r.EvidenceMissing.Count > 0) why.Add($"evidence not in the sources: {string.Join(" | ", r.EvidenceMissing.Select(e => $"„{e}”"))}");
                 if (r.StatusOk == false) why.Add($"status {r.Status}");
                 if (r.Grounded == false) why.Add($"citations: {string.Join("; ", r.CitationProblems.DefaultIfEmpty("none given"))}");
                 if (r.ContradictedClaims.Count > 0) why.Add($"CONTRADICTS: {string.Join(" | ", r.ContradictedClaims)}");

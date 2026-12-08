@@ -36,6 +36,17 @@ else if (modelHost != "api")
 {
     throw new ArgumentException($"unknown --host {modelHost}: api or claude-code");
 }
+// --rewrite-cache file (eval): the rewriter's answers come from a file, so retrieval runs compare on the same queries.
+if (ArgValue("--rewrite-cache") is { } rewriteCache)
+{
+    var registered = builder.Services.Last(d => d.ServiceType == typeof(IChatClient));
+    builder.Services.Remove(registered);
+    builder.Services.AddSingleton<IChatClient>(sp =>
+    {
+        var inner = registered.ImplementationInstance as IChatClient ?? (IChatClient)registered.ImplementationFactory!(sp);
+        return new RewriteCache(inner, Path.GetFullPath(rewriteCache), sp.GetRequiredService<ParagrafSettings>().RewriteModel);
+    });
+}
 builder.Services.AddSingleton<EvalRunner>();
 using var host = builder.Build();
 var services = host.Services;
@@ -215,8 +226,8 @@ switch (command)
 
             law and models: --corpus labour|tax (default labour)  --host api|claude-code (claude -p on the subscription; eval CLI only)
             options: --as-of yyyy-MM-dd  --model M  --effort low|medium|high  --articles K  --lexical-weight W
-                     --no-vector --no-lexical --no-named --no-rewrite --no-tools
-                     eval: --set questions|holdout --retrieval-only --baseline (a plain chat, no articles) --name N --sample N --ids q001,q002 --category lookup --judge M --parallel N
+                     --no-vector --no-lexical --no-named --no-rewrite --no-parts --no-setters --no-tools
+                     eval: --set questions|holdout|tax --retrieval-only --rewrite-cache FILE --baseline (a plain chat, no articles) --name N --sample N --ids q001,q002 --category lookup --judge M --parallel N
                            gates (exit 2 below): --min-recall F --min-status F --min-grounded F; eval-payroll: --min-correct F
             """);
         return command == "help" ? 0 : 1;
@@ -238,6 +249,8 @@ internal sealed class Options
     public bool NoLexical { get; private set; }
     public bool NoNamed { get; private set; }
     public bool NoRewrite { get; private set; }
+    public bool NoParts { get; private set; }
+    public bool NoSetters { get; private set; }
     public bool RetrievalOnly { get; private set; }
     public bool Baseline { get; private set; }
     public string? Name { get; private set; }
@@ -283,6 +296,8 @@ internal sealed class Options
                 case "--no-lexical": o.NoLexical = true; break;
                 case "--no-named": o.NoNamed = true; break;
                 case "--no-rewrite": o.NoRewrite = true; break;
+                case "--no-parts": o.NoParts = true; break;
+                case "--no-setters": o.NoSetters = true; break;
                 case "--retrieval-only": o.RetrievalOnly = true; break;
                 case "--baseline": o.Baseline = true; break;
                 case "--name": o.Name = Next(); break;
@@ -297,7 +312,7 @@ internal sealed class Options
                 case "--days": o.Days = int.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture); break;
                 case "--file": o.File = Next(); break;
                 case "--export": o.Export = Next(); break;
-                case "--corpus" or "--host": Next(); break; // read before the host is built
+                case "--corpus" or "--host" or "--rewrite-cache": Next(); break; // read before the host is built
 
                 default: o.Positional.Add(args[i]); break;
             }
@@ -313,6 +328,8 @@ internal sealed class Options
             Lexical = s.Retrieval.Lexical && !NoLexical,
             NamedArticles = s.Retrieval.NamedArticles && !NoNamed,
             Rewrite = s.Retrieval.Rewrite && !NoRewrite,
+            Parts = s.Retrieval.Parts && !NoParts,
+            Setters = s.Retrieval.Setters && !NoSetters,
             Articles = Articles ?? s.Retrieval.Articles,
             LexicalWeight = LexicalWeight ?? s.Retrieval.LexicalWeight,
         },

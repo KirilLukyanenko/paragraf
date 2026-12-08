@@ -178,6 +178,27 @@ public static partial class UnifiedTextParser
         return at >= 0 ? at : ~at - 1;
     }
 
+    [GeneratedRegex(@"^W roku (?<year>\d{4})\b")]
+    private static partial Regex InYear();
+
+    [GeneratedRegex(@"^W okresie od dnia \d{1,2} \p{L}+ \d{4} r\. do dnia (?<end>\d{1,2} \p{L}+ \d{4}) r\.")]
+    private static partial Regex InPeriod();
+
+    /// <summary>
+    /// The day a provision stops applying, when it opens with a closed period of its own: "W roku 2023: 1) stawka
+    /// podatku … wynosi 23 %" (VAT art. 146ea) or "W okresie od dnia 1 stycznia 2011 r. do dnia 31 grudnia 2018 r."
+    /// (art. 146a). The unified text still prints these, and a search for the VAT rate finds them first; the rate in
+    /// force is in art. 146ef, whose period ends on a condition ("do końca roku, w którym …") and so stays open.
+    /// </summary>
+    public static DateOnly? SpentFrom(string text)
+    {
+        if (InYear().Match(text) is { Success: true } year) return new DateOnly(int.Parse(year.Groups["year"].Value) + 1, 1, 1);
+        if (InPeriod().Match(text) is { Success: true } period && PolishDate.TryParse(period.Groups["end"].Value, out var end)) return end.AddDays(1);
+        return null;
+    }
+
+    private static Validity Until(DateOnly? spent) => spent is { } day ? new Validity(null, day) : Validity.Always;
+
     [GeneratedRegex(@"^\s*©Kancelaria Sejmu\s+s\.\s*\d+/\d+\s*$")]
     private static partial Regex Footer();
 
@@ -364,7 +385,7 @@ public static partial class UnifiedTextParser
             if (_paragraph is { } number)
             {
                 // A removed ustęp ("[2. …]" in force) leaves nothing: it is gone, not repealed.
-                if (text.Length > 0) _paragraphs.Add(new Paragraph(number, text, IsRepealed(text), Validity.Always));
+                if (text.Length > 0) _paragraphs.Add(new Paragraph(number, text, IsRepealed(text), Until(SpentFrom(text))));
             }
             else
             {
@@ -378,7 +399,11 @@ public static partial class UnifiedTextParser
             if (_article is not { } number) return;
             FlushParagraph();
             var repealed = _paragraphs.Count == 0 && IsRepealed(_lead);
-            _articles.Add(new Article(number, _lead, _paragraphs.ToList(), _articleHeadings, repealed, Validity.Always, Ustepy: true));
+            // An article for a closed period stops applying after it: by its opening words, or when every ustęp has.
+            var live = _paragraphs.Where(p => !p.Repealed).ToList();
+            var spent = _paragraphs.Count == 0 ? SpentFrom(_lead)
+                : live.Count > 0 && live.All(p => p.Validity.Until is not null) ? live.Max(p => p.Validity.Until) : null;
+            _articles.Add(new Article(number, _lead, _paragraphs.ToList(), _articleHeadings, repealed, Until(spent), Ustepy: true));
             _article = null;
             _paragraphs.Clear();
             _lead = "";

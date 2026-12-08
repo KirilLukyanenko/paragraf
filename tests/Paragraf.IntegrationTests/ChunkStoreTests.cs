@@ -34,7 +34,7 @@ public sealed class ChunkStoreTests : IAsyncLifetime
     private async Task<ChunkStore> SeededStore()
     {
         var store = new ChunkStore(ChunkStore.CreateDataSource(_db.GetConnectionString()));
-        await store.RecreateSchemaAsync(ct: TestContext.Current.CancellationToken);
+        await store.EnsureSchemaAsync(ct: TestContext.Current.CancellationToken);
         await store.ReplaceAsync("act", "test-embeddings",
         [
             (Chunk("1", "1", Validity.Always), Axis(0)),
@@ -67,13 +67,26 @@ public sealed class ChunkStoreTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Replacing_an_act_leaves_no_old_chunks_and_recreating_the_schema_empties_it()
+    public async Task Replacing_an_act_leaves_no_old_chunks_and_keeps_the_other_corpus()
     {
+        var ct = TestContext.Current.CancellationToken;
         var store = await SeededStore();
-        await store.ReplaceAsync("act", "test-embeddings", [(Chunk("9", "9", Validity.Always), Axis(9))], TestContext.Current.CancellationToken);
-        Assert.Equal(1, await store.CountAsync("act", ct: TestContext.Current.CancellationToken));
-        await store.RecreateSchemaAsync(ct: TestContext.Current.CancellationToken);
-        Assert.Equal(0, await store.CountAsync("act", ct: TestContext.Current.CancellationToken));
+        await store.ReplaceAsync("tax", "test-embeddings", [(Chunk("pit:21", "pit:21", Validity.Always), Axis(5))], ct);
+        await store.ReplaceAsync("act", "test-embeddings", [(Chunk("9", "9", Validity.Always), Axis(9))], ct);
+        Assert.Equal(1, await store.CountAsync("act", ct: ct));
+        // The next ingestion of either corpus starts here: the other corpus stays.
+        await store.EnsureSchemaAsync(ct: ct);
+        Assert.Equal(1, await store.CountAsync("act", ct: ct));
+        Assert.Equal(1, await store.CountAsync("tax", ct: ct));
+    }
+
+    [Fact]
+    public async Task Every_chunk_of_the_named_articles_is_ranked_and_no_other()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = await SeededStore();
+        var hits = await store.RankWithinAsync("act", Axis(2), ["3", "1"], AfterAmendment, ct);
+        Assert.Equal(["3-new", "1"], hits.Select(h => h.Id));
     }
 
     [Fact]
@@ -81,7 +94,7 @@ public sealed class ChunkStoreTests : IAsyncLifetime
     {
         var library = LawLibrary.KodeksPracy(LawLibrary.FindDataDirectory(SourceDirectory(), AppContext.BaseDirectory));
         var store = new ChunkStore(ChunkStore.CreateDataSource(_db.GetConnectionString()));
-        await store.RecreateSchemaAsync(ct: TestContext.Current.CancellationToken);
+        await store.EnsureSchemaAsync(ct: TestContext.Current.CancellationToken);
         await store.ReplaceAsync(library.Act.Eli, "test-embeddings",
             library.Chunks.Select((c, i) => (c, Axis(i % ChunkStore.Dimensions))).ToList(), TestContext.Current.CancellationToken);
         Assert.Equal(library.Chunks.Count, await store.CountAsync(library.Act.Eli, ct: TestContext.Current.CancellationToken));

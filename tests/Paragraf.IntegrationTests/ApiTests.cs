@@ -33,7 +33,7 @@ public sealed class ApiFixture : IAsyncLifetime
         await _db.StartAsync(ct);
         var library = LawLibrary.KodeksPracy(Path.Combine(RepoRoot(), "data"));
         var store = new ChunkStore(ChunkStore.CreateDataSource(ConnectionString));
-        await store.RecreateSchemaAsync(ct: ct);
+        await store.EnsureSchemaAsync(ct: ct);
         var vector = new float[ChunkStore.Dimensions];
         vector[0] = 1f;
         await store.ReplaceAsync(library.Act.Eli, "test-embeddings", library.Chunks.Select(c => (c, vector)).ToList(), ct);
