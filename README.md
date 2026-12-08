@@ -279,14 +279,14 @@ articles, calculations, false premises. 10 have none: figures the acts don't hol
 unit test checks every expected unit and quote against the parsed acts. Both runs used Sonnet 5.5 at medium effort.
 Opus 5.5 was the judge, and [every flag was then read against the acts](evals/runs/tax/baseline-sonnet-5-5-medium-review.md).
 
-| | paragraf ([run](evals/runs/tax/agent-sonnet-5-5-medium.md), [review](evals/runs/tax/agent-sonnet-5-5-medium-review.md)) | Plain chat ([run](evals/runs/tax/baseline-sonnet-5-5-medium.md)) |
-|---|---|---|
-| Expected points made, 59 questions with articles | **87.4%** | 83.0% |
-| Answers with every expected point | **47** | 41 |
-| Answers with a material error, all 69 (hand review) | **6** | 27 |
-| Expected article cited | **88.4%**, quotes verified (99.4% of citations) | 22.9%, named and not checked |
-| Says the acts don't hold it (10 questions without articles) | **100%** of points | 31% |
-| Cost per question (API-equivalent; run on the subscription) | $0.135 | $0.113 |
+| | paragraf, first run ([run](evals/runs/tax/agent-sonnet-5-5-medium.md), [review](evals/runs/tax/agent-sonnet-5-5-medium-review.md)) | paragraf, after the [retrieval fix](#retrieval-for-the-tax-acts) ([run](evals/runs/tax/agent-after-retrieval-fix.md), [review](evals/runs/tax/agent-after-retrieval-fix-review.md)) | Plain chat ([run](evals/runs/tax/baseline-sonnet-5-5-medium.md)) |
+|---|---|---|---|
+| Expected points made, 59 questions with articles | 87.4% | **96.3%** | 83.0% |
+| Answers with every expected point | 47 | **54** | 41 |
+| Answers with a material error, all 69 (hand review) | 6 | **4**, 2 of them in a side remark | 27 |
+| Expected article cited | 88.4%, quotes verified (99.4% of citations) | **96.0%**, quotes verified (100% of citations) | 22.9%, named and not checked |
+| Says the acts don't hold it (10 questions without articles) | **100%** of points | **100%** of points | 31% |
+| Cost per question (API-equivalent; run on the subscription) | $0.135 | $0.175 | $0.113 |
 
 The plain chat knows the common answers. It goes wrong on the details a sole trader acts on, and says them just as
 surely:
@@ -300,7 +300,7 @@ surely:
 66 of its 69 answers add law from outside: other acts, 2026 figures, form names. Most of the figures are right, and
 none can be checked against a source.
 
-paragraf's six errors come from two causes:
+In the first run, paragraf's six errors come from two causes:
 - **The article was not retrieved** (t056, t055). Art. 146ef raises the VAT rate in art. 41 from 22% to 23%. The
   question named art. 41, retrieval missed 146ef, and the answer said 22%. In t055, PIT art. 21 is too long to read
   whole, and the part with pkt 148 (the relief for the young) was not among those found.
@@ -338,7 +338,20 @@ few points between runs. The Labour Code set is unchanged at 96.2%.
 [Nine questions](evals/runs/tax/agent-retrieval-fix-9.md) that retrieval had hurt, answered again: five now make
 every point (t037, t038, t046, t050, t055). t056 then got art. 146ef and still called the 23% "conditional"; the answer
 rules now say how such a period reads ("od dnia X do końca roku, w którym …" lasts until the condition is met), and on
-a rerun it answered "23%, not 22%". A full rerun of the 69 questions is still to do.
+a rerun it answered "23%, not 22%".
+
+[All 69 questions, answered again](evals/runs/tax/agent-after-retrieval-fix.md) (the middle column of the table
+above), [with every flag read against the acts](evals/runs/tax/agent-after-retrieval-fix-review.md):
+- Five of the first run's six errors are gone: 23% VAT, the conditions for quarterly ryczałt, the child relief on the
+  flat tax, the one-time loss deduction, the minimum ZUS base.
+- t055 now gets pkt 148 and reads it right in the body, but it still opens with "Tak, co do zasady".
+- Four answers hold a material error, and none comes from a missing article. All are misreadings of text the model
+  had:
+  - two in the direct answer: t055, and t031, which narrows the loss of the flat tax to one client's revenue;
+  - two in a side remark: income for revenue in small ZUS plus, and 25% for 75% of car costs.
+- t031 was right in the first run. Answers vary between runs, so one run moves by an error or two either way.
+- Five answers still miss a point and say the sources don't settle it.
+- The prompt is larger (49,000 characters on average), so a question costs $0.175 instead of $0.135.
 
 ### Runs on the subscription
 
