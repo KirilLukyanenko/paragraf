@@ -279,14 +279,14 @@ articles, calculations, false premises. 10 have none: figures the acts don't hol
 unit test checks every expected unit and quote against the parsed acts. Both runs used Sonnet 5.5 at medium effort.
 Opus 5.5 was the judge, and [every flag was then read against the acts](evals/runs/tax/baseline-sonnet-5-5-medium-review.md).
 
-| | paragraf, first run ([run](evals/runs/tax/agent-sonnet-5-5-medium.md), [review](evals/runs/tax/agent-sonnet-5-5-medium-review.md)) | paragraf, after the [retrieval fix](#retrieval-for-the-tax-acts) ([run](evals/runs/tax/agent-after-retrieval-fix.md), [review](evals/runs/tax/agent-after-retrieval-fix-review.md)) | Plain chat ([run](evals/runs/tax/baseline-sonnet-5-5-medium.md)) |
-|---|---|---|---|
-| Expected points made, 59 questions with articles | 87.4% | **96.3%** | 83.0% |
-| Answers with every expected point | 47 | **54** | 41 |
-| Answers with a material error, all 69 (hand review) | 6 | **4**, 2 of them in a side remark | 27 |
-| Expected article cited | 88.4%, quotes verified (99.4% of citations) | **96.0%**, quotes verified (100% of citations) | 22.9%, named and not checked |
-| Says the acts don't hold it (10 questions without articles) | **100%** of points | **100%** of points | 31% |
-| Cost per question (API-equivalent; run on the subscription) | $0.135 | $0.175 | $0.113 |
+| | paragraf, first run ([run](evals/runs/tax/agent-sonnet-5-5-medium.md), [review](evals/runs/tax/agent-sonnet-5-5-medium-review.md)) | after the [retrieval fix](#retrieval-for-the-tax-acts) ([run](evals/runs/tax/agent-after-retrieval-fix.md), [review](evals/runs/tax/agent-after-retrieval-fix-review.md)) | after the [reading fix](#reading-the-acts) ([run](evals/runs/tax/agent-reading-fix.md) + [rest](evals/runs/tax/agent-reading-fix-rest.md), [review](evals/runs/tax/agent-reading-fix-review.md)) | Plain chat ([run](evals/runs/tax/baseline-sonnet-5-5-medium.md)) |
+|---|---|---|---|---|
+| Expected points made, 59 questions with articles | 87.4% | 96.3% | **97.8%** | 83.0% |
+| Answers with every expected point | 47 | 54 | **56** | 41 |
+| Answers with a material error, all 69 (hand review) | 6 | 4, 2 of them in a side remark | **1** | 27 |
+| Expected article cited | 88.4%, quotes verified (99.4% of citations) | 96.0%, quotes verified (100% of citations) | **98.0%**, quotes verified (99.7% of citations) | 22.9%, named and not checked |
+| Says the acts don't hold it (10 questions without articles) | **100%** of points | **100%** of points | **100%** of points | 31% |
+| Cost per question (API-equivalent; run on the subscription) | $0.135 | $0.175 | $0.185 | $0.113 |
 
 The plain chat knows the common answers. It goes wrong on the details a sole trader acts on, and says them just as
 surely:
@@ -340,7 +340,7 @@ every point (t037, t038, t046, t050, t055). t056 then got art. 146ef and still c
 rules now say how such a period reads ("od dnia X do końca roku, w którym …" lasts until the condition is met), and on
 a rerun it answered "23%, not 22%".
 
-[All 69 questions, answered again](evals/runs/tax/agent-after-retrieval-fix.md) (the middle column of the table
+[All 69 questions, answered again](evals/runs/tax/agent-after-retrieval-fix.md) (the second column of the table
 above), [with every flag read against the acts](evals/runs/tax/agent-after-retrieval-fix-review.md):
 - Five of the first run's six errors are gone: 23% VAT, the conditions for quarterly ryczałt, the child relief on the
   flat tax, the one-time loss deduction, the minimum ZUS base.
@@ -352,6 +352,32 @@ above), [with every flag read against the acts](evals/runs/tax/agent-after-retri
 - t031 was right in the first run. Answers vary between runs, so one run moves by an error or two either way.
 - Five answers still miss a point and say the sources don't settle it.
 - The prompt is larger (49,000 characters on average), so a question costs $0.175 instead of $0.135.
+
+#### Reading the acts
+
+The four errors left were misreadings, so the next changes are to how the model reads.
+
+- **Who a provision covers.** Art. 18 ust. 7 and ust. 8 of the social insurance act both set a minimum base. Each
+  names its people only by number ("art. 6 ust. 1 pkt 4"; "pkt 5 i 5a"), and art. 6 was not in the prompt, so the
+  model guessed which one a sole trader falls under. Now, when a provision refers to a point the model does not
+  have, the point's words come with it: "sus: art. 6 ust. 1 pkt 5: osobami prowadzącymi pozarolniczą działalność".
+  This covers references within an article too: art. 21 ust. 44 sets one limit for "ust. 1 pkt 148 i 152–154",
+  which brings pkt 148 (the relief for the young) when search found only the limit.
+- **The conclusion first.** The model writes a short analysis before the answer: the provisions, their deciding
+  words, and whether they cover the user's case. The answer then opens with that conclusion. Before, one answer
+  opened "Tak, co do zasady" and concluded "nie".
+- **Reading rules**, each from one of the errors:
+  - przychód is revenue and dochód is income;
+  - in "Nie uważa się za koszty", a share is the part excluded;
+  - "traci w roku podatkowym prawo" covers all income under that form for the year;
+  - a side remark is made only when it changes what to do.
+
+[All 69 again](evals/runs/tax/agent-reading-fix-review.md) (the third column; 54 in one run, the last 15 in a second
+run after a usage limit): one answer with a material error. It is a new one, from an article not retrieved: t032
+says sickness insurance is compulsory for a sole trader, reading the opening of art. 13, while art. 11 ust. 2 makes it
+voluntary. The judge did not flag it. The four questions behind the rules were also answered three more times each,
+and all 12 answers are right. The rules came from those four questions, so they are weaker evidence than the other
+65.
 
 ### Runs on the subscription
 
