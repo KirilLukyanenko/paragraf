@@ -169,20 +169,26 @@ public sealed class Retriever(
     public const int MaxReferencedPoints = 12;
 
     /// <summary>
-    /// The points the given articles refer to by number in articles that are not given whole, in the order they are
-    /// referred to. An article given only in parts may be missing the point, so its points count as not given.
+    /// The points the given articles refer to by number that the model does not have, in the order they are referred
+    /// to. An article given whole has all its points. One given in parts may lack the point: art. 21 ust. 44 of the PIT
+    /// act sets one limit for "ust. 1 pkt 148 i 152–154", and pkt 148 (the relief for the young) is not always among
+    /// the parts of art. 21 that match the question.
     /// </summary>
     private IReadOnlyList<string> FindReferencedPoints(IReadOnlyList<RetrievedArticle> articles, DateOnly date)
     {
-        var whole = articles.Where(a => a.Text is null).Select(a => a.QualifiedKey).ToHashSet();
+        var given = articles.ToDictionary(a => a.QualifiedKey);
         var points = new List<string>();
         foreach (var item in articles)
         {
-            var (code, _) = Act.Split(item.QualifiedKey);
+            var (code, number) = Act.Split(item.QualifiedKey);
             if (library.ActByCode(code) is not { } act) continue;
-            foreach (var reference in PointReferences.Find(item.Render(date)))
+            foreach (var reference in PointReferences.Find(item.Render(date), number))
             {
-                if (whole.Contains(Act.Qualify(code, reference.Article))) continue;
+                if (given.TryGetValue(Act.Qualify(code, reference.Article), out var target)
+                    && (target.Text is null || target.Text.Split('\n').Any(l => l.StartsWith(reference.Point + ")", StringComparison.Ordinal))))
+                {
+                    continue;
+                }
                 if (PointReferences.Resolve(act, reference, date) is not { } text) continue;
                 var line = $"{code}: {reference.Display}: {text}";
                 if (!points.Contains(line)) points.Add(line);

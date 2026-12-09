@@ -140,7 +140,7 @@ public sealed class EvalRunner(Retriever retriever, Answerer answerer, LawLibrar
             var retrieval = await retriever.RetrieveAsync(q.Question, options.AsOf, options.Settings.Retrieval, ct);
             var retrieved = retrieval.Articles.Select(a => a.QualifiedKey).ToList();
             double? recall = expected.Count == 0 ? null : expected.Count(retrieved.Contains) / (double)expected.Count;
-            var sources = retrieval.Articles.Select(a => a.Render(options.AsOf)).ToList();
+            var sources = retrieval.Articles.Select(a => a.Render(options.AsOf)).Concat(retrieval.ReferencedPoints).ToList();
             var missingEvidence = expected.Count == 0 ? [] : q.Evidence.Where(e => !sources.Any(t => Paragraf.Core.Answers.CitationCheck.QuoteIsIn(e, t))).ToList();
             int? firstRank = expected.Count == 0 ? null : retrieved.Select((k, i) => (k, i)).Where(x => expected.Contains(x.k)).Select(x => (int?)x.i + 1).FirstOrDefault();
             var cost = Pricing.Cost(options.Settings.RewriteModel, retrieval.RewriteUsage);

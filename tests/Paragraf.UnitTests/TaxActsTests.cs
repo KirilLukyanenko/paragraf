@@ -223,6 +223,25 @@ public class PointReferenceTests
     }
 
     [Fact]
+    public void A_reference_without_an_article_is_to_the_article_it_is_in_and_a_range_counts_each_point()
+    {
+        var text = "suma przychodów zwolnionych na podstawie ust. 1 pkt 148 i 152–154 nie może";
+        Assert.Empty(PointReferences.Find(text));
+        Assert.Equal(["art. 21 ust. 1 pkt 148", "art. 21 ust. 1 pkt 152", "art. 21 ust. 1 pkt 153", "art. 21 ust. 1 pkt 154"],
+            PointReferences.Find(text, "21").Select(r => r.Display));
+        Assert.Equal(["art. 13 pkt 8"], PointReferences.Find("z umów zlecenia, o których mowa w art. 13 pkt 8", "21").Select(r => r.Display));
+    }
+
+    [Fact]
+    public void Resolves_the_relief_for_the_young_with_its_closing_words()
+    {
+        var text = PointReferences.Resolve(TaxCorpus.Act("pit"), new PointReferences.Reference("21", "1", "148"), TaxActs.AsOf);
+        Assert.NotNull(text);
+        Assert.Contains("ze stosunku służbowego, stosunku pracy", text);
+        Assert.Contains("do ukończenia 26. roku życia", text);
+    }
+
+    [Fact]
     public void Resolves_who_art_18_ust_8_of_the_social_insurance_act_covers()
     {
         var sus = TaxCorpus.Act("sus");

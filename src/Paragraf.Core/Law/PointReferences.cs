@@ -17,26 +17,46 @@ public static partial class PointReferences
     }
 
     /// <summary>A point's text, cut to this length: it is there to say what a reference covers, not to be read whole.</summary>
-    public const int MaxPointChars = 400;
+    public const int MaxPointChars = 800;
 
     /// <summary>
     /// References to points in a text, in order, each once. A reference followed by another act's name ("art. 13 pkt 8
-    /// ustawy z dnia …", "Kodeksu pracy") is left out: it is not to this act.
+    /// ustawy z dnia …", "Kodeksu pracy") is left out: it is not to this act. "ust. 1 pkt 148" with no article is to the
+    /// article the text is from, <paramref name="article"/>; without it such references are left out. A range of points
+    /// ("pkt 148 i 152–154") counts each point in it.
     /// </summary>
-    public static IReadOnlyList<Reference> Find(string text)
+    public static IReadOnlyList<Reference> Find(string text, string? article = null)
     {
         var found = new List<Reference>();
         foreach (Match m in Pattern().Matches(text))
         {
             if (OtherAct().IsMatch(text.AsSpan(m.Index + m.Length))) continue;
+            var target = m.Groups["art"].Success ? m.Groups["art"].Value : article;
+            if (target is null) continue;
             var paragraph = m.Groups["ust"].Success ? m.Groups["ust"].Value : null;
-            foreach (Match point in Number().Matches(m.Groups["pts"].Value))
+            foreach (var point in Points(m.Groups["pts"].Value))
             {
-                var reference = new Reference(m.Groups["art"].Value, paragraph, point.Value);
+                var reference = new Reference(target, paragraph, point);
                 if (!found.Contains(reference)) found.Add(reference);
             }
         }
         return found;
+    }
+
+    private static IEnumerable<string> Points(string list)
+    {
+        foreach (Match item in Item().Matches(list))
+        {
+            if (item.Groups["to"].Success && int.TryParse(item.Groups["from"].Value, out var from)
+                && int.TryParse(item.Groups["to"].Value, out var to) && to > from && to - from <= 10)
+            {
+                for (var n = from; n <= to; n++) yield return n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                yield return item.Groups["from"].Value;
+            }
+        }
     }
 
     /// <summary>
@@ -69,11 +89,11 @@ public static partial class PointReferences
         return joined.Length <= MaxPointChars ? joined : joined[..MaxPointChars] + " …";
     }
 
-    [GeneratedRegex(@"\bart\.\s*(?<art>\d+[a-z]*)(?:\s+ust\.\s*(?<ust>\d+[a-z]*))?\s+pkt\s+(?<pts>\d+[a-z]*(?:\s*(?:,|\bi\b|\boraz\b|\blub\b|\balbo\b)\s*\d+[a-z]*)*)")]
+    [GeneratedRegex(@"(?:\bart\.\s*(?<art>\d+[a-z]*)(?:\s+ust\.\s*(?<ust>\d+[a-z]*))?|(?<!\bart\.\s*\d+[a-z]*\s+)\bust\.\s*(?<ust>\d+[a-z]*))\s+pkt\s+(?<pts>\d+[a-z]*(?:\s*(?:,|[–-]|\bi\b|\boraz\b|\blub\b|\balbo\b)\s*\d+[a-z]*)*)")]
     private static partial Regex Pattern();
 
-    [GeneratedRegex(@"\d+[a-z]*")]
-    private static partial Regex Number();
+    [GeneratedRegex(@"(?<from>\d+[a-z]*)(?:\s*[–-]\s*(?<to>\d+))?")]
+    private static partial Regex Item();
 
     [GeneratedRegex(@"^\s*(?:lit\.\s*\w+\s*)?(?:tiret\s*\w+\s*)?(?:ustawy|Kodeksu|rozporządzenia|dyrektywy|Ordynacji|Prawa|kodeksu)")]
     private static partial Regex OtherAct();
