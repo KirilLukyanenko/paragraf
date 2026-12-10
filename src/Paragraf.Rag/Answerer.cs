@@ -124,9 +124,10 @@ public sealed class Answerer(IChatClient chat, LawLibrary library)
 
     public const string TaxInstructions = """
         You answer questions about Polish tax and social insurance law for sole traders (JDG), freelancers on B2B
-        contracts and foreigners working in Poland. The sources are articles of five acts: the PIT act (pit), the
-        lump-sum tax act (ryczalt), the VAT act (vat), the social insurance act (sus, ZUS contributions) and the health
-        care benefits act (zdrow, the health contribution).
+        contracts and foreigners working in Poland. The sources are articles of six acts: the PIT act (pit), the
+        lump-sum tax act (ryczalt), the VAT act (vat), the social insurance act (sus, ZUS contributions), the health
+        care benefits act (zdrow, the health contribution) and Prawo przedsiębiorców (pp: starting, suspending,
+        resuming and running a business).
 
         Rules:
         - Use only the articles inside <sources>. They are the law as it reads on the date given there. Do not use

@@ -269,7 +269,8 @@ sure about those as about the rest.
 ### Tax law: five acts, against a plain chat
 
 The same engine reads the acts a sole trader lives by: the PIT act, the lump-sum tax act (ryczałt), the VAT act, the
-social insurance act (ZUS) and the health care benefits act (składka zdrowotna). They come as unified texts from the
+social insurance act (ZUS) and the health care benefits act (składka zdrowotna); [Prawo przedsiębiorców came
+later](#a-sixth-act-prawo-przedsiębiorców). They come as unified texts from the
 Sejm, read on 8 December 2026 with their amendments applied ([data/tax/SOURCE.md](data/tax/SOURCE.md)). Keys name the
 act (`pit:30c`, `vat:113`); the answer cites act, article, ustęp and words, and code checks them. PIT art. 21, with
 119,000 characters, is too long to send whole: the model gets the parts that were found.
@@ -379,12 +380,28 @@ voluntary. The judge did not flag it. The four questions behind the rules were a
 and all 12 answers are right. The rules came from those four questions, so they are weaker evidence than the other
 65.
 
+#### A sixth act: Prawo przedsiębiorców
+
+A real question showed the gap: a business suspended since the summer, to be resumed for a contract that starts on
+Monday. The tax acts give the effects of a resumption (ZUS from that day, VAT registration restored, ryczałt kept),
+but the rule that decides the date is in Prawo przedsiębiorców: for a business in CEIDG the suspension lasts until
+the day given in the resumption application (art. 24 ust. 2). Without it the answer said the sources don't settle
+whether a later date may be given. The act (`pp`, unified text of 24 November 2026) is now the sixth in the tax
+corpus; it also holds ulga na start (art. 18), so t062 moved from "not in the sources" to a lookup.
+
+- [Four new questions and t062](evals/runs/tax/business-law-new.md): every expected article retrieved and cited, no
+  contradiction; the two "outside" flags are background ("a JDG is entered in CEIDG"). The question above now opens
+  "yes, you may", citing art. 24 ust. 2.
+- [Retrieval on all 73](evals/runs/tax/business-law-retrieval.md): 95.1% against 96.3% before, inside the few points
+  the rewrites vary by. A `pp` article is among the sources of 1 of the 68 earlier questions, so the new act does not
+  crowd out the old ones.
+
 ### Runs on the subscription
 
 Evals can run every model call through Claude Code (`--host claude-code`): one `claude -p` per call, with no tools, no
 MCP servers, no settings and no saved session. The prompt goes on stdin, the schema in `--json-schema`, and the API
 keys are removed from its environment. The tax runs above used it: rewrite, answer and judge on the owner's
-subscription, with embeddings from OpenAI ($0.03 for the five acts). Cost columns are the API price of the reported
+subscription, with embeddings from OpenAI ($0.03 for the tax acts). Cost columns are the API price of the reported
 tokens. The API server never uses this path. A service that answers others through a subscription sign-in would
 relay it, and Anthropic's terms keep that sign-in for ordinary use of Claude Code.
 

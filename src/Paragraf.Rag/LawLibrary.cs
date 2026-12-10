@@ -67,7 +67,7 @@ public sealed class LawLibrary
         title: "Kodeks pracy",
         stateOfLaw: new DateOnly(2026, 8, 27)));
 
-    /// <summary>The five tax and social insurance acts of a sole trader, read on <see cref="TaxActs.AsOf"/>.</summary>
+    /// <summary>The tax and social insurance acts of a sole trader and Prawo przedsiębiorców, read on <see cref="TaxActs.AsOf"/>.</summary>
     public static LawLibrary Tax(string dataDirectory) => new(
         TaxActs.Load(dataDirectory, TaxActs.AsOf).Select(r => r.Act).ToList(),
         $"tax/{TaxActs.AsOf:yyyy-MM-dd}",
@@ -119,8 +119,8 @@ public sealed record LawDomain(string Name, string RewriteArticleHint)
 
     public static readonly LawDomain Tax = new(
         "Polish tax and social insurance law for individuals and sole traders: the PIT act (podatek dochodowy od osób " +
-        "fizycznych), the lump-sum tax act (ryczałt), the VAT act, the social insurance act (ZUS) and the health care " +
-        "benefits act (składka zdrowotna)",
-        "Articles the user explicitly names, with the act's code when the act is clear (pit, ryczalt, vat, sus, zdrow), " +
+        "fizycznych), the lump-sum tax act (ryczałt), the VAT act, the social insurance act (ZUS), the health care " +
+        "benefits act (składka zdrowotna) and Prawo przedsiębiorców (starting, suspending and resuming a business)",
+        "Articles the user explicitly names, with the act's code when the act is clear (pit, ryczalt, vat, sus, zdrow, pp), " +
         "like \"pit:30c\", or the bare number like \"113\"; empty if none are named.");
 }

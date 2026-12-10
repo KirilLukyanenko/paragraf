@@ -38,6 +38,8 @@ public class TaxActsTests(ITestOutputHelper output)
     [InlineData("vat", "113", "Zwalnia się od podatku sprzedaż dokonywaną przez podatnika")]
     [InlineData("sus", "18", "Podstawę wymiaru składek na ubezpieczenia emerytalne")]
     [InlineData("pit", "30c", "Podatek dochodowy od dochodów z pozarolniczej działalności")]
+    [InlineData("pp", "24", "Zawieszenie wykonywania działalności gospodarczej oraz")]
+    [InlineData("pp", "25", "W okresie zawieszenia wykonywania działalności gospodarczej")]
     public void Finds_articles_by_their_numbers(string code, string number, string start) =>
         Assert.StartsWith(start, TaxCorpus.Article(code, number) is var a && a.Paragraphs.Count > 0 ? a.Paragraphs[0].Text : a.Lead);
 

@@ -1,7 +1,8 @@
 namespace Paragraf.Core.Law;
 
 /// <summary>
-/// The tax and social insurance acts a sole trader (JDG) deals with, as unified texts in <c>data/tax</c>
+/// The tax and social insurance acts a sole trader (JDG) deals with, and Prawo przedsiębiorców (starting,
+/// suspending and resuming a business), as unified texts in <c>data/tax</c>
 /// (see its SOURCE.md). Codes are the prefixes of their keys: <c>pit:30c</c>, <c>vat:113</c>.
 /// </summary>
 public static class TaxActs
@@ -15,6 +16,7 @@ public static class TaxActs
         new("vat", "vat.txt", "DU/2004/535", "Ustawa o podatku od towarów i usług", "ustawa o VAT"),
         new("sus", "sus.txt", "DU/1998/887", "Ustawa o systemie ubezpieczeń społecznych", "ustawa o systemie ubezpieczeń społecznych"),
         new("zdrow", "zdrow.txt", "DU/2004/2135", "Ustawa o świadczeniach opieki zdrowotnej finansowanych ze środków publicznych", "ustawa o świadczeniach opieki zdrowotnej"),
+        new("pp", "pp.txt", "DU/2018/646", "Ustawa – Prawo przedsiębiorców", "Prawo przedsiębiorców"),
     ];
 
     /// <summary>The date the tax corpus is read on: after every unified text's own date (the latest is 2026-11-26).</summary>

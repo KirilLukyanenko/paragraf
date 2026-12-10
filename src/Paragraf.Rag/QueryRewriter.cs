@@ -39,10 +39,11 @@ public sealed class QueryRewriter(IChatClient chat, string model, LawDomain? dom
     private const string TaxInstructions = """
         You prepare search queries for a search engine over Polish tax and social insurance acts: the PIT act
         (podatek dochodowy od osób fizycznych), the lump-sum tax act (ryczałt ewidencjonowany), the VAT act, the
-        social insurance act (ZUS) and the health care benefits act (składka zdrowotna).
+        social insurance act (ZUS), the health care benefits act (składka zdrowotna) and Prawo przedsiębiorców
+        (podejmowanie, zawieszenie i wznowienie wykonywania działalności gospodarczej).
         Restate the user's question in Polish legal language, as the acts themselves would phrase it, and list the
         Polish terms the relevant articles would contain. Do not answer the question. If the question names
-        articles, list them, with the act's code (pit, ryczalt, vat, sus, zdrow) when the act is clear. If the
+        articles, list them, with the act's code (pit, ryczalt, vat, sus, zdrow, pp) when the act is clear. If the
         question is not about tax or social insurance, still restate it literally.
         Many answers need several rules that sit in different provisions, often in different acts: a contribution's
         base and its rate, a relief and the tax it may reduce, deadlines for PIT, ZUS and VAT, a general rule and
